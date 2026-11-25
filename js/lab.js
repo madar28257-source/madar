@@ -13,65 +13,19 @@ import { createTycoonSystem } from './tycoon.js';
 
 const $ = (id) => document.getElementById(id);
 
-// إخفاء قايمة المواد والأدوات القديمة بالكامل عشان الشاشة تبقى للتايكون فقط
 function cleanupLegacyLabUI() {
-  const hiddenIds = [
-    'reagents',
-    'btn-reset',
-    'heat',
-    'light',
-    'v-heat',
-    'v-light',
-    'hud-temp',
-  ];
+  const hiddenIds = ['reagents', 'btn-reset', 'heat', 'light', 'v-heat', 'v-light', 'hud-temp'];
   for (const id of hiddenIds) {
     const el = $(id);
     if (el) el.style.display = 'none';
   }
 
-  const legacySelectors = [
-    '.panel',
-    '.sidebar',
-    '.drawer',
-    '.controls-panel',
-    '.lab-panel',
-    '[data-reagents]',
-  ];
-  for (const sel of legacySelectors) {
-    document.querySelectorAll(sel).forEach((el) => {
-      if (!el.closest('#tycoon-hud') && !el.closest('#madar-leaderboard') && !el.closest('#joystick-zone')) {
-        el.style.display = 'none';
-      }
-    });
-  }
-
-  // إخفاء أي شريط علوي قديم يعرض حرارة أو "اختر مادتين لتبدأ التجربة"
-  document.querySelectorAll('header, nav, .top-bar, .hud-top, .status-bar, button, div').forEach((el) => {
-    if (el === document.body || el === document.documentElement || el.id === 'stage') return;
-    if (
-      el.closest('#tycoon-hud') ||
-      el.closest('#madar-leaderboard') ||
-      el.closest('#joystick-zone') ||
-      el.closest('#tycoon-pad-prompt') ||
-      el.closest('#toast') ||
-      el.closest('#loading-screen')
-    ) {
-      return;
-    }
-    const txt = (el.textContent || '').trim();
-    if (
-      txt.includes('اختر مادتين لتبدأ التجربة') ||
-      txt.includes('قوة الموقد') ||
-      txt.includes('زاوية الضوء') ||
-      txt.includes('تقدم التفاعل')
-    ) {
-      const target = el.closest('aside, section, .drawer, .panel, .sidebar') || el;
-      target.style.display = 'none';
+  document.querySelectorAll('.panel, .sidebar, .drawer, .controls-panel, .lab-panel').forEach((el) => {
+    if (!el.closest('#tycoon-hud') && !el.closest('#madar-leaderboard') && !el.closest('#joystick-zone')) {
+      el.style.display = 'none';
     }
   });
 }
-
-cleanupLegacyLabUI();
 
 let toastTimer;
 function toast(msg) {
@@ -121,7 +75,9 @@ function collectLimbRig(root) {
 }
 
 function start3D() {
-  const stage = $('stage');
+  cleanupLegacyLabUI();
+  const stage = $('stage') || document.body;
+
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -129,18 +85,21 @@ function start3D() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.style.touchAction = 'none';
+  renderer.domElement.style.display = 'block';
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
   stage.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x7dd3fc);
-  scene.fog = new THREE.FogExp2(0xbae6fd, 0.0045);
+  scene.fog = new THREE.FogExp2(0xbae6fd, 0.004);
 
   const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 240);
 
-  const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x4ade80, 1.05);
+  const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x4ade80, 1.1);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+  const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.5);
   sunLight.position.set(16, 26, 14);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(1024, 1024);
@@ -177,8 +136,8 @@ function start3D() {
 
   const renderScene = new RenderPass(scene, camera);
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.1,
+    new THREE.Vector2(window.innerWidth || 800, window.innerHeight || 600),
+    0.08,
     0.35,
     0.92
   );
@@ -294,16 +253,10 @@ function start3D() {
       }
       hideLoader();
     },
-    (xhr) => {
-      const h = ($('loading-screen') || document).querySelector('h2');
-      if (h && xhr.total) {
-        h.textContent = 'جاري تحميل الشخصية ' + Math.round((xhr.loaded / xhr.total) * 100) + '٪';
-      }
-    },
+    undefined,
     (err) => {
-      console.error('خطأ في تحميل نموذج الشخصية:', err);
+      console.warn('تعذر تحميل character.glb:', err);
       hideLoader();
-      toast('خطأ في تحميل ملف الشخصية character.glb');
     }
   );
 
@@ -388,15 +341,17 @@ function start3D() {
   window.addEventListener('beforeunload', () => tycoon.saveProgress?.());
 
   function resize() {
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    if (!w || !h) return;
+    const w = stage.clientWidth || window.innerWidth || 800;
+    const h = stage.clientHeight || window.innerHeight || 600;
     renderer.setSize(w, h, false);
     composer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  new ResizeObserver(resize).observe(stage);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(resize).observe(stage);
+  }
+  window.addEventListener('resize', resize);
   resize();
 
   function updateLimbWalk(dt, moveAmount) {
@@ -431,6 +386,7 @@ function start3D() {
   const clock = new THREE.Clock();
 
   function frame() {
+    requestAnimationFrame(frame);
     const dt = Math.min(clock.getDelta(), 0.1);
     const stickMag = Math.min(1, Math.hypot(moveDir.x, moveDir.y));
     const isMoving = stickMag > 0.05;
@@ -499,9 +455,10 @@ function start3D() {
     camera.lookAt(playerState.x, playerState.y + 1.25, playerState.z);
 
     composer.render();
-    requestAnimationFrame(frame);
   }
+
   requestAnimationFrame(frame);
+  hideLoader();
   return {};
 }
 
@@ -511,4 +468,4 @@ try {
   console.error(e);
   hideLoader();
 }
-setTimeout(hideLoader, 5000);
+setTimeout(hideLoader, 4000);
