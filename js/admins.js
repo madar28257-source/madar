@@ -1,6 +1,6 @@
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { collection, getDocs, addDoc, deleteDoc, doc, query, where } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { collection, getDocs, setDoc, deleteDoc, doc, query, where } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
 onAuthStateChanged(auth, async (user) => {
   if (user) {
@@ -40,10 +40,25 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
+// تحويل الأدمنز القدام (رقم مستند عشوائي) لرقم = الإيميل. بيتعمل تلقائيًا مرة واحدة لما المدير العام يفتح الصفحة
+async function migrateAdminIds(snap) {
+  let changed = false;
+  for (const d of snap.docs) {
+    const data = d.data(), mail = String(data.email || "").trim().toLowerCase();
+    if (mail && d.id !== mail) {
+      await setDoc(doc(db, "admins", mail), { ...data, email: mail, role: String(data.role || "").trim() });
+      await deleteDoc(doc(db, "admins", d.id));
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 async function loadAdmins() {
   const tbody = document.getElementById("admins-table-body");
   try {
-    const snap = await getDocs(collection(db, "admins"));
+    let snap = await getDocs(collection(db, "admins"));
+    try { if (await migrateAdminIds(snap)) snap = await getDocs(collection(db, "admins")); } catch (e) { console.warn("migrate admins:", e); }
     tbody.innerHTML = "";
     
     const roleNames = { "super_admin": "مدير عام", "sub_admin": "مدرس" };
@@ -81,8 +96,10 @@ document.getElementById("add-admin-btn").addEventListener("click", async () => {
   btn.disabled = true; btn.textContent = "جاري الإضافة...";
 
   try {
-    await addDoc(collection(db, "admins"), {
-      email: email,
+    // رقم المستند = الإيميل بحروف صغيرة (قواعد Firestore بتتعرّف على الأدمن من كده)
+    const key = email.trim().toLowerCase();
+    await setDoc(doc(db, "admins", key), {
+      email: key,
       role: role,
       gradeLevel: role === 'super_admin' ? "all" : [grade]
     });
