@@ -7,73 +7,103 @@
   <link rel="stylesheet" href="base.css">
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <style>
-    .split-screen { display: flex; min-height: 100vh; }
-    .brand-section { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px; text-align: center; }
-    .brand-logo { width: 100%; max-width: 400px; border-radius: 20px; box-shadow: 0 0 30px rgba(124, 58, 237, 0.3); }
-    .form-section { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px; }
-    .auth-card { width: 100%; max-width: 400px; padding: 40px 30px; background: var(--surface-color); backdrop-filter: blur(16px); border: 1px solid var(--glass-border); border-radius: var(--radius); text-align: center; position: relative; }
-    .auth-card h2 { color: #fff; margin-bottom: 20px; }
-    .input-group { text-align: right; margin-bottom: 15px; }
-    .input-group label { display: block; color: var(--text-muted); margin-bottom: 5px; font-size: 0.9rem; }
-    .input-group input { width: 100%; padding: 14px; background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border); border-radius: var(--radius-sm); color: #fff; outline: none; }
-    .input-group input:focus { border-color: var(--primary); }
-    .btn-submit { width: 100%; padding: 15px; background: linear-gradient(135deg, #7c3aed, #22d3ee); color: #fff; border: none; border-radius: var(--radius-sm); font-weight: 700; cursor: pointer; margin-top: 10px; transition: 0.3s; }
-    .btn-submit:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(124, 58, 237, 0.4); }
-    .auth-footer { margin-top: 20px; font-size: 0.9rem; color: var(--text-muted); }
-    .auth-footer a { color: var(--accent); font-weight: 700; text-decoration: none; }
-    
-    /* بوابة أولياء الأمور (ظاهرة) */
-    .parents-link { display: block; margin-top: 25px; padding-top: 15px; border-top: 1px solid var(--glass-border); font-size: 0.95rem; color: #22d3ee; text-decoration: none; font-weight: 700; }
-    .parents-link:hover { color: #fff; }
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:linear-gradient(180deg,#090b16 0%,#13182e 100%);color:#fff;font-family:inherit;overflow-x:hidden}
+    #bg-canvas{position:fixed;inset:0;width:100vw;height:100vh;z-index:0}
+    .orbit-bg{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:900px;height:900px;z-index:0;pointer-events:none;opacity:.55}
+    .orbit-ring{position:absolute;top:50%;left:50%;border:1px solid rgba(139,92,246,.18);border-radius:50%}
+    .orbit-ring.r1{width:320px;height:320px;margin:-160px 0 0 -160px}
+    .orbit-ring.r2{width:560px;height:560px;margin:-280px 0 0 -280px;border-color:rgba(34,211,238,.14)}
+    .orbit-ring.r3{width:820px;height:820px;margin:-410px 0 0 -410px;border-color:rgba(255,255,255,.08)}
+    .orbit-dot{position:absolute;top:-4px;left:50%;width:8px;height:8px;border-radius:50%;background:#22d3ee;box-shadow:0 0 18px #22d3ee}
+    .r1 .orbit-dot{background:#a78bfa;box-shadow:0 0 18px #a78bfa}
+    .spin-slow{animation:spin 28s linear infinite}.spin-slower{animation:spin 45s linear infinite}.spin-slowest{animation:spin 70s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
 
-    /* 🔥 زرار الأدمن المخفي (شكله نقطة صغيرة في آخر الكارت) */
-    .admin-hidden-link { 
-      position: absolute; 
-      bottom: 5px; 
-      left: 10px; 
-      font-size: 10px; 
-      color: rgba(255, 255, 255, 0.1); 
-      text-decoration: none; 
-      transition: 0.3s; 
+    .wrap{position:relative;z-index:2;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 16px;gap:14px}
+    /* ===== اللوجو - رجع زي القديم كامل ===== */
+    .logo-box{width:100%;max-width:280px;border-radius:20px;overflow:hidden;box-shadow:0 0 40px rgba(124,58,237,.35);border:1px solid rgba(255,255,255,.12);line-height:0}
+    .logo-box img{width:100%;height:auto;display:block;object-fit:contain}
+    .brand-name{font-size:1.6rem;font-weight:800;letter-spacing:2px;margin:0}
+    .brand-sub{color:#a5b4fc;font-size:.95rem;margin:0}
+
+    .auth-card{
+      width:100%;max-width:440px;padding:32px 28px;border-radius:22px;text-align:center;position:relative;
+      background:rgba(255,255,255,.06);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+      border:1px solid transparent;
+      background-image:linear-gradient(rgba(18,20,35,.85),rgba(18,20,35,.85)),linear-gradient(135deg,#7c3aed,#22d3ee);
+      background-origin:border-box;background-clip:padding-box,border-box;
+      box-shadow:0 25px 60px rgba(0,0,0,.5);
+      transition:transform .15s ease;
     }
-    .admin-hidden-link:hover { color: var(--primary); }
-
-    @media (max-width: 900px) { 
-      .split-screen { flex-direction: column; } 
-      .brand-section { padding: 30px 20px 10px 20px; } 
-      .brand-logo { max-width: 200px; }
-      .form-section { padding: 10px 20px 30px 20px; }
+    .auth-card h2{color:#fff;margin:0 0 6px;font-size:1.7rem}
+    .auth-card p.sub{color:#9ca3af;font-size:.92rem;margin:0 0 22px}
+    .input-group{text-align:right;margin-bottom:14px}
+    .input-group label{display:block;color:#cbd5e1;margin-bottom:7px;font-size:.88rem}
+    .input-wrapper{position:relative;display:flex;align-items:center}
+    .input-wrapper input{width:100%;padding:14px 44px 14px 44px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:12px;color:#fff;outline:none;font-family:inherit;font-size:1rem}
+    .input-wrapper input:focus{border-color:#7c3aed;box-shadow:0 0 0 3px rgba(124,58,237,.25)}
+    .icon{position:absolute;right:14px;color:#94a3b8;font-size:1.15rem}
+    .toggle{position:absolute;left:14px;cursor:pointer;color:#94a3b8}
+    .btn-submit{
+      width:100%;padding:14px;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;border:none;border-radius:12px;font-weight:800;font-family:inherit;font-size:1.05rem;cursor:pointer;margin-top:10px;
+      position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:8px
+    }
+    .btn-submit::after{content:'';position:absolute;top:0;left:-120%;width:50%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-20deg);transition:left .6s}
+    .btn-submit:hover::after{left:130%}
+    .btn-submit:disabled{opacity:.7;cursor:not-allowed}
+    .spinner{display:none;width:20px;height:20px;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite}
+    .auth-footer{margin-top:18px;font-size:.9rem;color:#9ca3af}
+    .auth-footer a{color:#fff;font-weight:800;text-decoration:none}
+    .parents-link{display:block;margin-top:18px;padding-top:15px;border-top:1px solid rgba(255,255,255,.12);font-size:.95rem;color:#22d3ee;text-decoration:none;font-weight:700}
+    .parents-link:hover{color:#fff}
+    .admin-hidden-link{position:absolute;bottom:5px;left:10px;font-size:10px;color:rgba(255,255,255,.1);text-decoration:none;transition:.3s}
+    .admin-hidden-link:hover{color:#7c3aed}
+    @media(max-width:600px){
+      .wrap{padding:16px 12px;justify-content:flex-start;padding-top:36px}
+      .logo-box{max-width:220px}
+      .auth-card{padding:24px 18px;border-radius:18px}
+      .orbit-bg{width:520px;height:520px;opacity:.3}
     }
   </style>
 </head>
 <body>
-  <div class="bg-orbs"></div>
-  <main class="split-screen">
-    <div class="brand-section">
-      <img src="logo.jpg" alt="MADAR" class="brand-logo">
-    </div>
-    <div class="form-section">
-      <div class="auth-card">
-        <h2>تسجيل دخول الطلاب</h2>
-        <form id="login-form">
-          <div class="input-group">
-            <label>البريد الإلكتروني</label>
-            <input type="email" id="email" required placeholder="you@example.com">
-          </div>
-          <div class="input-group">
-            <label>كلمة المرور</label>
-            <input type="password" id="password" required placeholder="••••••••">
-          </div>
-          <button type="submit" class="btn-submit" id="login-btn">دخول</button>
-        </form>
-        <div class="auth-footer">مش عندك حساب؟ <a href="register.html">سجل دلوقتي</a></div>
-        
-        <!-- بوابة أولياء الأمور (ظاهرة للكل) -->
-        <a href="parents.html" class="parents-link">👨‍👩‍👦 بوابة أولياء الأمور</a>
+  <canvas id="bg-canvas"></canvas>
+  <div class="orbit-bg" id="orbit-bg">
+    <div class="orbit-ring r1"><div class="spin-slow" style="position:absolute;inset:0"><span class="orbit-dot"></span></div></div>
+    <div class="orbit-ring r2"><div class="spin-slower" style="position:absolute;inset:0"><span class="orbit-dot"></span></div></div>
+    <div class="orbit-ring r3"><div class="spin-slowest" style="position:absolute;inset:0"><span class="orbit-dot"></span></div></div>
+  </div>
 
-        <!-- 🔥 زرار الأدمن المخفي (إنت بس اللي تعرفه) -->
-        <a href="admin-login.html" class="admin-hidden-link" title="دخول المعلمين">.</a>
-      </div>
+  <main class="wrap" id="wrap">
+    <div class="logo-box"><img src="logo.jpg" alt="MADAR"></div>
+    <p class="brand-name">MADAR</p>
+    <p class="brand-sub">منصة MADAR التعليمية</p>
+
+    <div class="auth-card" id="tilt-card">
+      <h2>تسجيل دخول الطلاب</h2>
+      <p class="sub">أهلاً بيك تاني 👋 كمل رحلتك في المنصة</p>
+      <form id="login-form">
+        <div class="input-group">
+          <label for="email">البريد الإلكتروني</label>
+          <div class="input-wrapper">
+            <span class="icon">✉️</span>
+            <input type="email" id="email" required placeholder="you@example.com" autocomplete="email">
+          </div>
+        </div>
+        <div class="input-group">
+          <label for="password">كلمة المرور</label>
+          <div class="input-wrapper">
+            <span class="icon">🔒</span>
+            <input type="password" id="password" required placeholder="••••••••">
+            <span class="toggle" id="toggle-pass">👁️</span>
+          </div>
+        </div>
+        <button type="submit" class="btn-submit" id="login-btn"><span id="btn-text">دخول للمنصة 🚀</span><div class="spinner" id="btn-spinner"></div></button>
+      </form>
+      <div class="auth-footer">مش عندك حساب؟ <a href="register.html">سجل دلوقتي</a></div>
+      <a href="parents.html" class="parents-link">👨‍👩‍👦 بوابة أولياء الأمور</a>
+      <a href="admin-login.html" class="admin-hidden-link" title="دخول المعلمين">.</a>
     </div>
   </main>
 
@@ -81,13 +111,51 @@
     import { auth } from "./firebase.js";
     import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 
+    const canvas = document.getElementById('bg-canvas');
+    const ctx = canvas.getContext('2d');
+    let W,H,parts=[];
+    function resize(){ W=canvas.width=innerWidth; H=canvas.height=innerHeight; }
+    addEventListener('resize',resize); resize();
+    for(let i=0;i<70;i++) parts.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight,r:Math.random()*1.8+0.4,s:Math.random()*0.25+0.05,o:Math.random()*0.6+0.2});
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+      parts.forEach(p=>{ p.y-=p.s; if(p.y<0) p.y=H; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fillStyle=`rgba(165,180,252,${p.o})`; ctx.fill(); });
+      requestAnimationFrame(draw);
+    }
+    draw();
+
+    const orbitBg = document.getElementById('orbit-bg');
+    const card = document.getElementById('tilt-card');
+    let tx=0,ty=0,cx=0,cy=0;
+    function onMove(x,y){
+      tx=(x/innerWidth-0.5)*14; ty=(y/innerHeight-0.5)*14;
+      if(innerWidth>=900){
+        let rx=(innerWidth/2-x)/35, ry=(innerHeight/2-y)/35;
+        card.style.transform=`perspective(1000px) rotateY(${rx}deg) rotateX(${-ry}deg)`;
+      }
+    }
+    addEventListener('mousemove',e=>onMove(e.clientX,e.clientY));
+    addEventListener('touchmove',e=>{ if(e.touches[0]) onMove(e.touches[0].clientX,e.touches[0].clientY); },{passive:true});
+    (function loop(){ cx+=(tx-cx)*0.06; cy+=(ty-cy)*0.06; orbitBg.style.transform=`translate(calc(-50% + ${cx}px),calc(-50% + ${cy}px))`; requestAnimationFrame(loop); })();
+    card.addEventListener('mouseleave',()=>{ card.style.transition="transform .5s ease"; card.style.transform="perspective(1000px) rotateY(0deg) rotateX(0deg)"; });
+    card.addEventListener('mouseenter',()=>{ card.style.transition="transform .1s ease"; });
+
+    document.getElementById('toggle-pass').onclick=()=>{
+      const inp=document.getElementById('password');
+      const isPass=inp.type==='password';
+      inp.type=isPass?'text':'password';
+      document.getElementById('toggle-pass').textContent=isPass?'🙈':'👁️';
+    };
+
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = document.getElementById('email').value;
       const password = document.getElementById('password').value;
       const btn = document.getElementById('login-btn');
       
-      btn.disabled = true; btn.textContent = "جاري الدخول...";
+      btn.disabled = true;
+      document.getElementById('btn-text').textContent = "جاري الدخول...";
+      document.getElementById('btn-spinner').style.display='block';
 
       try {
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
@@ -103,7 +171,9 @@
 
       } catch (error) {
         Swal.fire({ icon: 'error', title: 'عفواً', text: 'إيميل أو كلمة مرور غير صحيحة', background: '#12121f', color: '#fff' });
-        btn.disabled = false; btn.textContent = "دخول";
+        btn.disabled = false;
+        document.getElementById('btn-text').textContent = "دخول للمنصة 🚀";
+        document.getElementById('btn-spinner').style.display='none';
       }
     });
   </script>
