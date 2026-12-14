@@ -56,7 +56,7 @@ export async function syncMyLeaderboard(user, { force = false } = {}) {
 
   const snap = await getDoc(doc(db, "users", user.uid));
   const u = snap.exists() ? snap.data() : {};
-  const grade = u.gradeLevel || "unknown";
+  const grade = (u.gradeLevel || "unknown") + (u.gradeLevel === "2-sec" && u.system === "baccalaureate" ? "-bac" : "");   // تانية بكالوريا ليها تصنيف لوحدها
   const rs = await getDocs(query(collection(db, "results"), where("studentId", "==", user.uid)));
   const sm = summarize(rs.docs.map((d) => d.data()), Number(u.xp) || 0);
 
