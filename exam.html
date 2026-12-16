@@ -123,6 +123,7 @@
   <script type="module">
     import { auth, db } from "./firebase.js";
     import { syncMyLeaderboard } from "./js/ranking-core.js";
+    import "./js/exam-guard.js?v=1";   // حماية الامتحان من الغش
     import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
     // 🔥 ضفنا increment عشان نزود الصناديق
     import { doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
@@ -332,6 +333,7 @@
     }
 
     function startTimer() {
+      if (window.examGuard) window.examGuard.start();   // تشغيل حماية الغش من أول لحظة
       timerInterval = setInterval(() => {
         timeLeft--;
         const minutes = Math.floor(timeLeft / 60);
@@ -360,7 +362,14 @@
       }).then(() => finishExam());
     }
 
+    // لو خرج من الامتحان أكتر من المسموح: تسليم تلقائي
+    window.addEventListener('exam-guard-limit', () => { finishExam(); });
+
     async function finishExam() {
+        if (window.__examFinishing) return;   // منع التسليم مرتين
+        window.__examFinishing = true;
+        const guardViolations = window.examGuard ? window.examGuard.violations : 0;
+        if (window.examGuard) window.examGuard.stop();
       clearInterval(timerInterval);
       btnSubmit.disabled = true;
       btnSubmit.textContent = "جاري حساب النتيجة...";
@@ -398,6 +407,7 @@
         const studentGrade = userDocSnap.exists() ? userDocSnap.data().gradeLevel : "unknown";
 
         await addDoc(collection(db, "results"), {
+          violations: guardViolations,
           studentId: auth.currentUser.uid, studentName: auth.currentUser.displayName || "طالب", studentGrade: studentGrade, 
           examId: currentExamId, examTitle: examData.title, subject: currentSubjectName,
           score: studentScore, totalMarks: totalExamMarks, percentage: percentage,
