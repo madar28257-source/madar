@@ -1,5 +1,5 @@
 // ==========================================
-// 🏭 نظام التايكون الكيميائي — أدوار + ربط رأسي + تصادم صلب + سلم سلس + عوالم 10 لاعبين
+// 🏭 نظام التايكون الكيميائي — أدوار + ربط رأسي + تصادم صلب + سلم سلس + عوالم 10 لاعبين + مجسمات اللاعبين
 // ==========================================
 
 import * as THREE from 'three';
@@ -22,8 +22,15 @@ const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
 
 const FIREBASE_DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 const WORLD_MAX_PLAYERS = Math.min(10, Number(WORLD_CAPACITY) || 10);
-const STALE_PLAYER_MS = 15000;
+const STALE_PLAYER_MS = 20000;
 const peerId = `p_${Math.random().toString(36).slice(2, 9)}`;
+
+function formatPriceText(amount) {
+  const num = Number(amount) || 0;
+  if (num <= 0) return 'مجاني (0$)';
+  const raw = formatMoney(num);
+  return raw.endsWith('$') ? `${raw.slice(0, -1)}$` : raw;
+}
 
 function createMaterialGeometry(shape, scale = 1) {
   let geo;
@@ -66,15 +73,16 @@ function createFittedCoatGroup(colorHex = 0xffffff) {
   return { group, mat };
 }
 
-function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.9)', textColor = '#fef08a') {
+function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.92)', textColor = '#fef08a') {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
+  canvas.width = 560;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
+  ctx.direction = 'ltr';
 
   ctx.fillStyle = bgColor;
   ctx.beginPath();
-  ctx.roundRect(12, 18, 488, 92, 22);
+  ctx.roundRect(12, 18, 536, 92, 22);
   ctx.fill();
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
@@ -82,18 +90,43 @@ function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.9)', textColor = '#f
   ctx.stroke();
 
   ctx.fillStyle = textColor;
-  ctx.font = 'bold 32px Tahoma, Arial, sans-serif';
+  ctx.font = 'bold 28px Tahoma, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 256, 65);
+  ctx.fillText(text, 280, 65);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.3, 0.58, 1);
+  sprite.scale.set(2.35, 0.54, 1);
   sprite.renderOrder = 20;
   return sprite;
+}
+
+function createRemotePlayerAvatar(nameText = 'لاعب') {
+  const group = new THREE.Group();
+
+  const bodyMesh = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.28, 0.72, 6, 12),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45 })
+  );
+  bodyMesh.position.y = 0.85;
+  bodyMesh.castShadow = true;
+
+  const headMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 14, 14),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 })
+  );
+  headMesh.position.y = 1.56;
+  headMesh.castShadow = true;
+
+  const tag = makeTextSprite(nameText, 'rgba(15, 23, 42, 0.88)', '#bae6fd');
+  tag.position.set(0, 2.05, 0);
+  tag.scale.set(1.65, 0.38, 1);
+
+  group.add(bodyMesh, headMesh, tag);
+  return group;
 }
 
 export function createTycoonSystem({
@@ -129,6 +162,7 @@ export function createTycoonSystem({
   let activeWorldNumber = 1;
   let activeWorldId = 'world_1';
   const remotePeers = new Map();
+  const remoteAvatarMeshes = new Map();
 
   const stageEl = document.getElementById('stage') || document.body;
   const promptEl = document.getElementById('tycoon-pad-prompt') || (() => {
@@ -164,11 +198,37 @@ export function createTycoonSystem({
     if (capEl) capEl.textContent = `حد أقصى ${WORLD_MAX_PLAYERS}`;
   }
 
+  function syncRemoteAvatarsInScene() {
+    const activeIds = new Set(remotePeers.keys());
+
+    for (const [id, mesh] of remoteAvatarMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        scene.remove(mesh);
+        remoteAvatarMeshes.delete(id);
+      }
+    }
+
+    for (const [id, peer] of remotePeers.entries()) {
+      if (!peer.pos) continue;
+      let avatar = remoteAvatarMeshes.get(id);
+      if (!avatar) {
+        avatar = createRemotePlayerAvatar(peer.name || 'لاعب');
+        scene.add(avatar);
+        remoteAvatarMeshes.set(id, avatar);
+      }
+      avatar.position.set(
+        Number(peer.pos.x) || 0,
+        Number(peer.pos.y) || 0,
+        Number(peer.pos.z) || 0
+      );
+    }
+  }
+
   async function sendWorldHeartbeat(pPos) {
     if (!FIREBASE_DB_URL.startsWith('https://')) return;
     const endpoint = `${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`;
     try {
-      await fetch(endpoint, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -179,7 +239,12 @@ export function createTycoonSystem({
           updatedAt: Date.now(),
         }),
       });
-    } catch (_) {}
+      if (!res.ok) {
+        console.warn('Firebase write status:', res.status);
+      }
+    } catch (err) {
+      console.warn('Firebase heartbeat error:', err);
+    }
   }
 
   async function syncWorldPlayers() {
@@ -189,6 +254,10 @@ export function createTycoonSystem({
     }
     try {
       const res = await fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players.json`);
+      if (!res.ok) {
+        console.warn('Firebase read status:', res.status);
+        return;
+      }
       const playersObj = (await res.json()) || {};
       const now = Date.now();
 
@@ -210,9 +279,12 @@ export function createTycoonSystem({
         }
       }
 
+      syncRemoteAvatarsInScene();
       updateWorldHeaderUI(activeCount);
       updateWorldLeaderboardUI();
-    } catch (_) {}
+    } catch (err) {
+      console.warn('Firebase sync error:', err);
+    }
   }
 
   async function allocateWorldSlot() {
@@ -221,6 +293,10 @@ export function createTycoonSystem({
 
     try {
       const res = await fetch(`${FIREBASE_DB_URL}/worlds.json`);
+      if (!res.ok) {
+        console.warn('Firebase worlds fetch status:', res.status);
+        return;
+      }
       const worldsData = (await res.json()) || {};
       const now = Date.now();
 
@@ -248,7 +324,8 @@ export function createTycoonSystem({
 
       await sendWorldHeartbeat(getPlayerPos?.());
       await syncWorldPlayers();
-    } catch (_) {
+    } catch (err) {
+      console.warn('Firebase allocate error:', err);
       activeWorldNumber = 1;
       activeWorldId = 'world_1';
       updateWorldHeaderUI(1);
@@ -363,7 +440,7 @@ export function createTycoonSystem({
       const equipped = equippedOutfitId === item.id;
       const swatchColor = `#${item.colorHex.toString(16).padStart(6, '0')}`;
 
-      let btnLabel = `شراء (${formatMoney(item.price)})`;
+      let btnLabel = `شراء (${formatPriceText(item.price)})`;
       if (equipped) btnLabel = 'مرتدى حاليًا ✓';
       else if (owned) btnLabel = 'ارتداء';
 
@@ -483,8 +560,8 @@ export function createTycoonSystem({
   function refreshHud() {
     const part = getCurrentPart();
     if (partBadge) partBadge.textContent = `P${part.partNumber}${rebirthCount > 0 ? `·R${rebirthCount}` : ''}`;
-    if (moneyText) moneyText.textContent = formatMoney(money);
-    if (rateText) rateText.textContent = `(+${formatMoney(incomePerSec)}/ث)`;
+    if (moneyText) moneyText.textContent = formatPriceText(money);
+    if (rateText) rateText.textContent = `(+${formatPriceText(incomePerSec)}/ث)`;
     updateRebirthButtonState();
   }
 
@@ -526,11 +603,11 @@ export function createTycoonSystem({
 
     const first = entries[0];
     if (first && firstNameEl) firstNameEl.textContent = first.name || '---';
-    if (first && firstMoneyEl) firstMoneyEl.textContent = formatMoney(first.money || 0);
+    if (first && firstMoneyEl) firstMoneyEl.textContent = formatPriceText(first.money || 0);
 
     const myIdx = entries.findIndex((e) => e.isMe);
     if (myPosEl) myPosEl.textContent = `#${myIdx >= 0 ? myIdx + 1 : 1}`;
-    if (myMoneyEl) myMoneyEl.textContent = formatMoney(money);
+    if (myMoneyEl) myMoneyEl.textContent = formatPriceText(money);
 
     if (listEl) {
       listEl.innerHTML = entries
@@ -538,7 +615,7 @@ export function createTycoonSystem({
           (row, idx) => `
           <div class="lb-row ${row.isMe ? 'is-me' : ''}">
             <span>#${idx + 1} ${row.name}</span>
-            <span>${formatMoney(row.money || 0)}</span>
+            <span>${formatPriceText(row.money || 0)}</span>
           </div>
         `
         )
@@ -613,11 +690,10 @@ export function createTycoonSystem({
       return null;
     }
   }
-
-  function showNeedMoney(cost, label) {
+function showNeedMoney(cost, label) {
     if (buyCooldown > 0) return;
     buyCooldown = 1.4;
-    onToast?.(`محتاج ${formatMoney(cost)} لـ ${label} (معاك ${formatMoney(money)})`);
+    onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${formatPriceText(money)})`);
   }
 
   function createBuyPad(pos, colorHex = 0x4ade80, labelText = '') {
@@ -811,7 +887,8 @@ export function createTycoonSystem({
       riserPipe.position.set(4.6, -FLOOR_HEIGHT / 2, -3.5);
       fGroup.add(riserPipe);
     }
-const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
+
+    const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
     const beltGroup = new THREE.Group();
     beltGroup.position.set(beltX, 0.14, BELT_BASE_Z);
     fGroup.add(beltGroup);
@@ -853,8 +930,7 @@ const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
     );
     collectorMesh.position.set(beltX, 0.14, BELT_BASE_Z + BELT_HALF_LEN + 0.55);
     fGroup.add(collectorMesh);
-
-    const machineMeshes = [];
+const machineMeshes = [];
     const colliders = [];
 
     floorData.machines.forEach((m, mIdx) => {
@@ -890,10 +966,12 @@ const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
       );
       statusLed.position.set(0, 1.35, 0);
 
-      const labelY = 1.62 + (mIdx % 2) * 0.32;
-      const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.85)', '#e0f2fe');
-      mLabel.position.set(0, labelY, 0);
-      mLabel.scale.set(1.85, 0.46, 1);
+      // تدرج واضح في ارتفاع وإزاحة اللافتات لمنع التداخل
+      const labelY = 1.56 + (mIdx % 3) * 0.42;
+      const labelX = (mIdx % 2 === 0 ? -1 : 1) * 0.45;
+      const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.88)', '#e0f2fe');
+      mLabel.position.set(labelX, labelY, 0);
+      mLabel.scale.set(1.75, 0.42, 1);
       mGroup.add(leftPillar, rightPillar, topHood, statusLed, mLabel);
 
       fGroup.add(mGroup);
@@ -981,7 +1059,7 @@ const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
         activeWhen: () => cratesGroup.visible,
       });
     }
-fGroup.add(cratesGroup);
+    fGroup.add(cratesGroup);
 
     const shapesGroup = new THREE.Group();
     shapesGroup.visible = false;
@@ -1073,8 +1151,7 @@ fGroup.add(cratesGroup);
       }
       fGroup.add(stairsGroup);
     }
-
-    const steps = [];
+const steps = [];
     let zCursor = -2.0;
     const nextPadPos = () => {
       const p = new THREE.Vector3(beltX - 1.55, yBase, zCursor);
@@ -1083,13 +1160,11 @@ fGroup.add(cratesGroup);
       return p;
     };
 
-    const fmtCost = (c) => (c <= 0 ? 'مجاني (0$)' : formatMoney(c));
-
     for (const mEntry of machineMeshes) {
       steps.push({
         label: mEntry.data.name,
         cost: mEntry.data.cost,
-        padText: `${mEntry.data.name} — ${fmtCost(mEntry.data.cost)}`,
+        padText: `${mEntry.data.name} — ${formatPriceText(mEntry.data.cost)}`,
         pos: nextPadPos(),
         color: mEntry.data.color,
         onBuy: () => {
@@ -1105,7 +1180,7 @@ fGroup.add(cratesGroup);
     steps.push({
       label: 'لمبة المعمل',
       cost: floorData.extras.lightCost,
-      padText: `لمبة المعمل — ${fmtCost(floorData.extras.lightCost)}`,
+      padText: `لمبة المعمل — ${formatPriceText(floorData.extras.lightCost)}`,
       pos: new THREE.Vector3(-1.8, yBase, -2.3),
       color: 0xeab308,
       onBuy: () => {
@@ -1117,7 +1192,7 @@ fGroup.add(cratesGroup);
     steps.push({
       label: 'صناديق المعمل',
       cost: floorData.extras.cratesCost,
-      padText: `صناديق المعمل — ${fmtCost(floorData.extras.cratesCost)}`,
+      padText: `صناديق المعمل — ${formatPriceText(floorData.extras.cratesCost)}`,
       pos: new THREE.Vector3(-3.2, yBase, -2.3),
       color: 0xf59e0b,
       onBuy: () => {
@@ -1129,7 +1204,7 @@ fGroup.add(cratesGroup);
     steps.push({
       label: 'أشكال ومجسمات الدور',
       cost: floorData.extras.shapesCost,
-      padText: `مجسمات الدور — ${fmtCost(floorData.extras.shapesCost)}`,
+      padText: `مجسمات الدور — ${formatPriceText(floorData.extras.shapesCost)}`,
       pos: new THREE.Vector3(-3.5, yBase, 1.6),
       color: 0x0284c7,
       onBuy: () => {
@@ -1141,7 +1216,7 @@ fGroup.add(cratesGroup);
     steps.push({
       label: 'سور الدور',
       cost: floorData.extras.wallCost,
-      padText: `سور الدور — ${fmtCost(floorData.extras.wallCost)}`,
+      padText: `سور الدور — ${formatPriceText(floorData.extras.wallCost)}`,
       pos: new THREE.Vector3(-1.5, yBase, 1.6),
       color: 0x64748b,
       onBuy: () => {
@@ -1154,7 +1229,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: 'بالطو المعمل الأبيض',
         cost: floorData.coatCost,
-        padText: `بالطو المعمل — ${fmtCost(floorData.coatCost)}`,
+        padText: `بالطو المعمل — ${formatPriceText(floorData.coatCost)}`,
         pos: new THREE.Vector3(-2.5, yBase, 0.1),
         color: 0x0ea5e9,
         onBuy: () => {
@@ -1176,7 +1251,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: 'تمديد الشارع الخارجي',
         cost: floorData.roadCost,
-        padText: `الشارع الخارجي - ${fmtCost(floorData.roadCost)}`,
+        padText: `الشارع الخارجي — ${formatPriceText(floorData.roadCost)}`,
         pos: new THREE.Vector3(0, yBase, -3.3),
         color: 0x475569,
         onBuy: () => {
@@ -1188,7 +1263,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: 'الزرع والأشجار بالخارج',
         cost: floorData.greeneryCost,
-        padText: `الزرع والأشجار - ${fmtCost(floorData.greeneryCost)}`,
+        padText: `الزرع والأشجار — ${formatPriceText(floorData.greeneryCost)}`,
         pos: new THREE.Vector3(1.6, yBase, -3.3),
         color: 0x16a34a,
         onBuy: () => {
@@ -1200,7 +1275,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: 'عربية التصدير الكبيرة',
         cost: floorData.truckCost,
-        padText: `عربية التصدير - ${fmtCost(floorData.truckCost)}`,
+        padText: `عربية التصدير — ${formatPriceText(floorData.truckCost)}`,
         pos: new THREE.Vector3(-1.6, yBase, -3.3),
         color: 0x0284c7,
         onBuy: () => {
@@ -1215,7 +1290,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: 'درع قمة المصنع',
         cost: floorData.trophyCost,
-        padText: `درع القمة - ${fmtCost(floorData.trophyCost)}`,
+        padText: `درع القمة — ${formatPriceText(floorData.trophyCost)}`,
         pos: new THREE.Vector3(0, yBase, 1.3),
         color: 0xeab308,
         onBuy: () => {
@@ -1229,7 +1304,7 @@ fGroup.add(cratesGroup);
       steps.push({
         label: `سلم الدور ${floorIdx + 2}`,
         cost: floorData.extras.nextFloorCost,
-        padText: `سلم الدور ${floorIdx + 2} - ${fmtCost(floorData.extras.nextFloorCost)}`,
+        padText: `سلم الدور ${floorIdx + 2} — ${formatPriceText(floorData.extras.nextFloorCost)}`,
         pos: new THREE.Vector3(0, yBase, 2.0),
         color: 0x16a34a,
         onBuy: () => {
@@ -1256,7 +1331,8 @@ fGroup.add(cratesGroup);
       coatRedPadPos,
     };
   }
-function ensureRoadBuilt() {
+
+  function ensureRoadBuilt() {
     if (roadMesh) return;
     roadMesh = new THREE.Mesh(
       new THREE.BoxGeometry(5.5, 0.1, 34),
@@ -1459,8 +1535,7 @@ function ensureRoadBuilt() {
     const effBeltSpeed = partData.beltSpeed * rb.speedMult;
 
     let totalRate = 0;
-
-    for (const fRuntime of floorRuntime) {
+for (const fRuntime of floorRuntime) {
       const unlockedCount = fRuntime.machineMeshes.filter((m) => m.unlocked).length;
       if (unlockedCount === 0) continue;
 
@@ -1548,7 +1623,8 @@ function ensureRoadBuilt() {
       recentEarned = 0;
     }
   }
-function updateInteractions(dt) {
+
+  function updateInteractions(dt) {
     if (buyCooldown > 0) buyCooldown -= dt;
     if (coatToggleCooldown > 0) coatToggleCooldown -= dt;
 
@@ -1685,8 +1761,7 @@ function updateInteractions(dt) {
           bestY = Math.max(bestY, fRuntime.yBase);
         }
       }
-
-      if (fRuntime.stairsReady()) {
+if (fRuntime.stairsReady()) {
         const sx = fRuntime.stairPos.x;
         const sz = fRuntime.stairPos.z;
         const stepCount = 12;
@@ -1730,7 +1805,7 @@ function updateInteractions(dt) {
     }
 
     netSyncTimer += safeDt;
-    if (netSyncTimer >= 2.2) {
+    if (netSyncTimer >= 1.8) {
       netSyncTimer = 0;
       sendWorldHeartbeat(pPos);
       syncWorldPlayers();
