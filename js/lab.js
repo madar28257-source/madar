@@ -1,5 +1,5 @@
 // ==========================================
-// 🔬 معمل مدار ثلاثي الأبعاد — نهار وشمس وسحاب + حفظ تلقائي + مشي طبيعي
+// 🔬 معمل مدار ثلاثي الأبعاد — نهار وشمس وسحاب + حفظ تلقائي + شخصية ثابتة
 // ==========================================
 
 import * as THREE from 'three';
@@ -13,6 +13,13 @@ import { createTycoonSystem } from './tycoon.js';
 
 const $ = (id) => document.getElementById(id);
 
+const WORLD_BOUNDS = {
+  minX: -75,
+  maxX: 75,
+  minZ: -85,
+  maxZ: 65,
+};
+
 function cleanupLegacyLabUI() {
   const hiddenIds = ['reagents', 'btn-reset', 'heat', 'light', 'v-heat', 'v-light', 'hud-temp'];
   for (const id of hiddenIds) {
@@ -21,7 +28,15 @@ function cleanupLegacyLabUI() {
   }
 
   document.querySelectorAll('.panel, .sidebar, .drawer, .controls-panel, .lab-panel').forEach((el) => {
-    if (!el.closest('#tycoon-hud') && !el.closest('#madar-leaderboard') && !el.closest('#joystick-zone')) {
+    if (
+      !el.closest('#tycoon-hud') &&
+      !el.closest('#madar-leaderboard') &&
+      !el.closest('#joystick-zone') &&
+      !el.closest('#minimap-box') &&
+      !el.closest('#shop-modal') &&
+      !el.closest('#codex-modal') &&
+      !el.closest('#rebirth-modal')
+    ) {
       el.style.display = 'none';
     }
   });
@@ -47,33 +62,6 @@ function hideLoader() {
   }
 }
 
-function collectLimbRig(root) {
-  const leftLegs = [];
-  const rightLegs = [];
-  const leftArms = [];
-  const rightArms = [];
-  const lowerLegs = [];
-
-  root.traverse((obj) => {
-    if (!obj.isBone && !obj.name) return;
-    const name = (obj.name || '').toLowerCase();
-    const isLeft = name.includes('left') || name.includes('_l') || name.includes('.l') || name.startsWith('l_');
-    const isRight = name.includes('right') || name.includes('_r') || name.includes('.r') || name.startsWith('r_');
-
-    if (name.includes('shin') || name.includes('calf') || name.includes('lowerleg') || name.includes('leg_lower')) {
-      lowerLegs.push({ bone: obj, baseX: obj.rotation.x });
-    } else if (name.includes('thigh') || name.includes('upleg') || name.includes('upperleg') || name.includes('leg')) {
-      if (isLeft) leftLegs.push({ bone: obj, baseX: obj.rotation.x });
-      else if (isRight) rightLegs.push({ bone: obj, baseX: obj.rotation.x });
-    } else if (name.includes('arm') || name.includes('shoulder')) {
-      if (isLeft) leftArms.push({ bone: obj, baseX: obj.rotation.x });
-      else if (isRight) rightArms.push({ bone: obj, baseX: obj.rotation.x });
-    }
-  });
-
-  return { leftLegs, rightLegs, leftArms, rightArms, lowerLegs };
-}
-
 function start3D() {
   cleanupLegacyLabUI();
   const stage = $('stage') || document.body;
@@ -92,9 +80,9 @@ function start3D() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x7dd3fc);
-  scene.fog = new THREE.FogExp2(0xbae6fd, 0.004);
+  scene.fog = new THREE.FogExp2(0xbae6fd, 0.003);
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 240);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 280);
 
   const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x4ade80, 1.1);
   scene.add(hemiLight);
@@ -115,11 +103,12 @@ function start3D() {
   const clouds = [];
   const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
   const cloudCoords = [
-    [-16, 16, -24],
-    [8, 18, -30],
-    [22, 15, -18],
-    [-24, 17, -8],
-    [14, 19, -8],
+    [-22, 18, -32],
+    [10, 20, -38],
+    [28, 17, -22],
+    [-32, 19, -12],
+    [18, 21, -10],
+    [-8, 18, 14],
   ];
   for (const [cx, cy, cz] of cloudCoords) {
     const cGroup = new THREE.Group();
@@ -146,7 +135,7 @@ function start3D() {
   composer.addPass(bloomPass);
 
   const grassGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(220, 220),
+    new THREE.PlaneGeometry(260, 260),
     new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.92 })
   );
   grassGround.rotation.x = -Math.PI / 2;
@@ -154,6 +143,7 @@ function start3D() {
   grassGround.receiveShadow = true;
   scene.add(grassGround);
 
+  // قاعدة المصنع تبدأ كأرضية فقط؛ الجدران تُبنى بالفلوس من الداخل
   const labYard = new THREE.Mesh(
     new THREE.BoxGeometry(16, 0.06, 14),
     new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 })
@@ -162,24 +152,22 @@ function start3D() {
   labYard.receiveShadow = true;
   scene.add(labYard);
 
-  const playerState = { x: 0, y: 0, z: 2.2, angle: Math.PI, speed: 4.6 };
+  const playerState = { x: 0, y: 0, z: 2.2, angle: Math.PI, speed: 5.0 };
   let characterModel = null;
-  let mixer = null;
-  let walkAction = null;
-  let idleAction = null;
-  let limbRig = null;
-  let walkPhase = 0;
   let coatEquipped = false;
+  let outfitColorHex = 0xffffff;
 
+  const labCoatMat = new THREE.MeshStandardMaterial({ color: outfitColorHex, roughness: 0.42 });
   const labCoatMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(0.35, 0.48, 0.96, 18),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42 })
+    labCoatMat
   );
   labCoatMesh.position.set(0, 0.85, 0);
   labCoatMesh.visible = false;
   scene.add(labCoatMesh);
 
   function syncCoatVisual() {
+    labCoatMat.color.setHex(outfitColorHex);
     labCoatMesh.visible = Boolean(coatEquipped);
     if (characterModel && labCoatMesh.parent !== characterModel) {
       characterModel.add(labCoatMesh);
@@ -195,16 +183,22 @@ function start3D() {
     getPlayerPos: () =>
       characterModel ? characterModel.position : new THREE.Vector3(playerState.x, playerState.y, playerState.z),
     setPlayerPos: (nx, ny, nz) => {
-      playerState.x = nx;
+      playerState.x = THREE.MathUtils.clamp(nx, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
       playerState.y = ny;
-      playerState.z = nz;
+      playerState.z = THREE.MathUtils.clamp(nz, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
       if (characterModel) {
-        characterModel.position.set(nx, ny, nz);
+        characterModel.position.set(playerState.x, playerState.y, playerState.z);
+      }
+      if (coatEquipped && !characterModel) {
+        labCoatMesh.position.set(playerState.x, playerState.y + 0.85, playerState.z);
       }
     },
     onToast: (msg) => toast(msg),
-    onCoatChange: (equipped) => {
+    onCoatChange: (equipped, colorHex) => {
       coatEquipped = Boolean(equipped);
+      if (typeof colorHex === 'number') {
+        outfitColorHex = colorHex;
+      }
       syncCoatVisual();
     },
     onPartChange: (partData) => {
@@ -217,6 +211,7 @@ function start3D() {
   const gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(dracoLoader);
 
+  // تحميل الشخصية بوضعية ثابتة ومتزنة بدون تشغيل أنيميشن تنفس أو تحريك عشوائي
   gltfLoader.load(
     'models/character.glb?v=2',
     (gltf) => {
@@ -229,28 +224,6 @@ function start3D() {
       });
       scene.add(characterModel);
       syncCoatVisual();
-      limbRig = collectLimbRig(characterModel);
-
-      if (gltf.animations && gltf.animations.length) {
-        mixer = new THREE.AnimationMixer(characterModel);
-        const clips = gltf.animations;
-        const walkClip = clips.find((c) => /walk|run|move|locomotion/i.test(c.name));
-        const idleClip = clips.find((c) => /idle|stand|breath/i.test(c.name));
-
-        if (walkClip) {
-          walkAction = mixer.clipAction(walkClip);
-          walkAction.play();
-          walkAction.setEffectiveWeight(0);
-        }
-        if (idleClip) {
-          idleAction = mixer.clipAction(idleClip);
-          idleAction.play();
-          idleAction.setEffectiveWeight(1);
-        } else if (!walkClip) {
-          idleAction = mixer.clipAction(clips[0]);
-          idleAction.play();
-        }
-      }
       hideLoader();
     },
     undefined,
@@ -354,35 +327,6 @@ function start3D() {
   window.addEventListener('resize', resize);
   resize();
 
-  function updateLimbWalk(dt, moveAmount) {
-    if (!limbRig) return;
-    const isMoving = moveAmount > 0.04;
-    if (isMoving) {
-      walkPhase += dt * (8 + moveAmount * 6);
-    } else {
-      walkPhase += (0 - walkPhase) * Math.min(1, dt * 10);
-    }
-
-    const swing = isMoving ? Math.sin(walkPhase) * 0.45 * moveAmount : 0;
-    const kneeSwing = isMoving ? Math.max(0, -Math.cos(walkPhase)) * 0.35 * moveAmount : 0;
-
-    for (const item of limbRig.leftLegs) {
-      item.bone.rotation.x += (item.baseX + swing - item.bone.rotation.x) * Math.min(1, dt * 14);
-    }
-    for (const item of limbRig.rightLegs) {
-      item.bone.rotation.x += (item.baseX - swing - item.bone.rotation.x) * Math.min(1, dt * 14);
-    }
-    for (const item of limbRig.lowerLegs) {
-      item.bone.rotation.x += (item.baseX + kneeSwing - item.bone.rotation.x) * Math.min(1, dt * 14);
-    }
-    for (const item of limbRig.leftArms) {
-      item.bone.rotation.x += (item.baseX - swing * 0.45 - item.bone.rotation.x) * Math.min(1, dt * 12);
-    }
-    for (const item of limbRig.rightArms) {
-      item.bone.rotation.x += (item.baseX + swing * 0.45 - item.bone.rotation.x) * Math.min(1, dt * 12);
-    }
-  }
-
   const clock = new THREE.Clock();
 
   function frame() {
@@ -393,7 +337,7 @@ function start3D() {
 
     for (const c of clouds) {
       c.position.x += 0.45 * dt;
-      if (c.position.x > 36) c.position.x = -36;
+      if (c.position.x > 55) c.position.x = -55;
     }
 
     if (isMoving) {
@@ -403,10 +347,20 @@ function start3D() {
       const worldDx = -Math.sin(camYaw) * forwardInput + Math.cos(camYaw) * rightInput;
       const worldDz = -Math.cos(camYaw) * forwardInput - Math.sin(camYaw) * rightInput;
 
-      playerState.x = THREE.MathUtils.clamp(playerState.x + worldDx * playerState.speed * dt, -26, 26);
-      playerState.z = THREE.MathUtils.clamp(playerState.z + worldDz * playerState.speed * dt, -38, 18);
+      playerState.x = THREE.MathUtils.clamp(
+        playerState.x + worldDx * playerState.speed * dt,
+        WORLD_BOUNDS.minX,
+        WORLD_BOUNDS.maxX
+      );
+      playerState.z = THREE.MathUtils.clamp(
+        playerState.z + worldDz * playerState.speed * dt,
+        WORLD_BOUNDS.minZ,
+        WORLD_BOUNDS.maxZ
+      );
 
-      tycoon.resolveHorizontalCollisions(playerState, 0.35);
+      tycoon.resolveHorizontalCollisions?.(playerState, 0.42);
+      playerState.x = THREE.MathUtils.clamp(playerState.x, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX);
+      playerState.z = THREE.MathUtils.clamp(playerState.z, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ);
 
       const targetAngle = Math.atan2(worldDx, worldDz);
       let diff = targetAngle - playerState.angle;
@@ -415,11 +369,12 @@ function start3D() {
       playerState.angle += diff * Math.min(1, dt * 14);
     }
 
-    const floorHeightY = tycoon.getGroundHeightAt(playerState.x, playerState.z, playerState.y);
+    // صعود وهبوط سلس بين الأدوار عبر السلم والبلاطات
+    const floorHeightY = tycoon.getGroundHeightAt?.(playerState.x, playerState.z, playerState.y) ?? 0;
     if (playerState.y < floorHeightY) {
-      playerState.y = floorHeightY;
+      playerState.y = Math.min(floorHeightY, playerState.y + 18 * dt);
     } else if (playerState.y > floorHeightY) {
-      playerState.y = Math.max(floorHeightY, playerState.y - 14 * dt);
+      playerState.y = Math.max(floorHeightY, playerState.y - 18 * dt);
     }
 
     if (characterModel) {
@@ -429,20 +384,7 @@ function start3D() {
       labCoatMesh.position.set(playerState.x, playerState.y + 0.85, playerState.z);
     }
 
-    if (mixer) {
-      if (walkAction && idleAction) {
-        const targetWalkWeight = isMoving ? stickMag : 0;
-        const currentWalkWeight = walkAction.getEffectiveWeight();
-        const nextWalkWeight = currentWalkWeight + (targetWalkWeight - currentWalkWeight) * Math.min(1, dt * 12);
-        walkAction.setEffectiveWeight(nextWalkWeight);
-        idleAction.setEffectiveWeight(1 - nextWalkWeight);
-        walkAction.timeScale = 0.8 + stickMag * 0.7;
-      }
-      mixer.update(dt);
-    }
-    updateLimbWalk(dt, isMoving ? stickMag : 0);
-
-    tycoon.update(dt);
+    tycoon.update?.(dt, playerState);
 
     const dist = 4.2;
     const targetCamX = playerState.x + Math.sin(camYaw) * dist;
