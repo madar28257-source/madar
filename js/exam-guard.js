@@ -40,11 +40,11 @@ function watermark() {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220"><text x="20" y="150" transform="rotate(-24 180 110)" font-family="Tahoma,Arial,sans-serif" font-size="19" font-weight="700" fill="white" fill-opacity="0.13" stroke="black" stroke-opacity="0.07" stroke-width="0.6">${esc}</text></svg>`;
     el.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   };
-  draw(); st.timers.push(setInterval(draw, 30000));
+  st.redraw = draw; draw(); st.timers.push(setInterval(draw, 30000));
 }
 
 // ---------- الخروج من الامتحان ----------
-function leave() { if (st.on && st.away === null) { st.away = Date.now(); document.documentElement.classList.add("exam-guard-hidden"); } }
+function leave(since) { if (st.on && st.away === null) { st.away = since || Date.now(); document.documentElement.classList.add("exam-guard-hidden"); } }
 function back(forceCount) {
   if (!st.on || st.away === null) return;
   const gone = Date.now() - st.away; st.away = null;
@@ -87,20 +87,20 @@ function start() {
   listen(window, "afterprint", () => { if (st.away === null) document.documentElement.classList.remove("exam-guard-hidden"); });
 
   listen(document, "visibilitychange", () => (document.hidden ? leave() : back()));
-  listen(window, "blur", () => { st.timers.push(setTimeout(() => { if (!document.hasFocus()) leave(); }, 350)); });
+  listen(window, "blur", () => { const t0 = Date.now(); st.timers.push(setTimeout(() => { if (!document.hasFocus()) leave(t0); }, 350)); });   // نحسب الغياب من لحظة الـ blur نفسها
   listen(window, "focus", () => back());
 }
 
 function stop() {
   if (!st.on) return;
   st.on = false; st.timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); st.timers = [];
-  st.undo.splice(0).reverse().forEach((f) => f());
+  st.undo.splice(0).reverse().forEach((f) => f()); st.redraw = null;
 }
 
 window.examGuard = { start, stop, get violations() { return st.count; }, MAX_VIOLATIONS };
 
 // اسم الطالب للعلامة المائية (من حساب فايربيس لو متاح)
 import("../firebase.js").then(({ auth }) => {
-  const set = () => { const u = auth && auth.currentUser; if (u) { st.name = u.displayName || "طالب"; st.uid = u.uid || ""; } };
+  const set = () => { const u = auth && auth.currentUser; if (u) { st.name = u.displayName || "طالب"; st.uid = u.uid || ""; if (st.redraw) st.redraw(); } };
   set(); if (auth && auth.authStateReady) auth.authStateReady().then(set).catch(() => {});
 }).catch(() => {});
