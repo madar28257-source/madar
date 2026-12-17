@@ -3,131 +3,426 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>معمل العلوم المتكاملة — MADAR</title>
+  <title>تايكون المعمل الكيميائي — MADAR</title>
   <link rel="stylesheet" href="base.css">
-  <link rel="stylesheet" href="css/lab.css?v=7">
+  <link rel="stylesheet" href="css/lab.css?v=8">
   <link rel="manifest" href="manifest.json">
   <script type="importmap">
-    { 
-      "imports": { 
-        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", 
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" 
-      } 
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
     }
   </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b16;
+      font-family: Tahoma, Arial, sans-serif;
+    }
+
+    #canvas-container, #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* إخفاء لوحة المواد واللوحات الجانبية القديمة بالكامل */
+    #panel, #toggle-panel-btn, #reagents, #btn-reset, #heat, #light, #v-heat, #v-light, #hud-temp, #hud-rx {
+      display: none !important;
+    }
+
+    /* شريط علوي نظيف: زر خروج + حالة العالم + أزرار الفهرس والـ Rebirth */
+    #top-bar {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 65;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .madar-btn {
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 11px;
+      padding: 8px 13px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .madar-btn:hover {
+      transform: translateY(-1px);
+      border-color: rgba(125, 211, 252, 0.7);
+    }
+    .madar-btn.exit-btn {
+      background: rgba(127, 29, 29, 0.9);
+      border-color: rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+    }
+    .madar-btn.rebirth-btn {
+      background: rgba(88, 28, 135, 0.9);
+      border-color: rgba(192, 132, 252, 0.6);
+      color: #f3e8ff;
+    }
+
+    .world-pill {
+      background: rgba(15, 23, 42, 0.88);
+      color: #bae6fd;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 11px;
+      padding: 8px 12px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      backdrop-filter: blur(8px);
+    }
+
+    /* عداد الفلوس والدخل في أعلى اليمين بعيداً عن أي كلام أو قوائم */
+    #tycoon-hud {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      z-index: 60;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(250, 204, 21, 0.5);
+      color: #fef08a;
+      padding: 8px 14px;
+      border-radius: 12px;
+      font-weight: bold;
+      font-size: 0.84rem;
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    }
+
+    /* لوحة التصنيف الحية (10 لاعبين كحد أقصى في العالم) تحت عداد الفلوس بمسافة واضحة */
+    #madar-leaderboard {
+      position: absolute;
+      top: 64px;
+      right: 14px;
+      z-index: 55;
+      width: 235px;
+      max-width: calc(100vw - 170px);
+      background: rgba(10, 15, 30, 0.86);
+      color: #f8fafc;
+      border: 1px solid rgba(124, 77, 255, 0.45);
+      border-radius: 14px;
+      padding: 10px 12px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      font-size: 0.76rem;
+      pointer-events: auto;
+    }
+    #madar-leaderboard .lb-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      font-weight: bold;
+    }
+    #madar-leaderboard .lb-first {
+      background: rgba(250, 204, 21, 0.15);
+      border: 1px solid rgba(250, 204, 21, 0.4);
+      border-radius: 9px;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    #madar-leaderboard .lb-list {
+      max-height: 112px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    #madar-leaderboard .lb-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 0.73rem;
+    }
+    #madar-leaderboard .lb-row.is-me {
+      background: rgba(124, 77, 255, 0.28);
+      border: 1px solid rgba(124, 77, 255, 0.6);
+      font-weight: bold;
+    }
+    #madar-leaderboard .lb-me-box {
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      padding-top: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #c4b5fd;
+      font-weight: bold;
+      font-size: 0.75rem;
+    }
+
+    /* خريطة مصغرة ومؤشر اتجاه في أسفل اليمين */
+    #minimap-box {
+      position: absolute;
+      bottom: 18px;
+      right: 18px;
+      z-index: 50;
+      width: 124px;
+      height: 124px;
+      border-radius: 16px;
+      background: rgba(10, 15, 30, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #minimap-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* موجه التفاعل عند الاقتراب من بلاطة أو دايرة */
+    #tycoon-pad-prompt {
+      position: absolute;
+      bottom: 74px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 55;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid rgba(74, 222, 128, 0.65);
+      color: #f8fafc;
+      padding: 7px 16px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: bold;
+      display: none;
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+
+    /* نوافذ الفهرس / الـ Rebirth / المتجر */
+    .madar-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 150;
+      background: rgba(4, 7, 15, 0.78);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .madar-overlay.open {
+      display: flex;
+    }
+    .madar-modal {
+      width: min(560px, 94vw);
+      max-height: 84vh;
+      overflow-y: auto;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid rgba(124, 77, 255, 0.5);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .madar-modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .madar-close-btn {
+      background: rgba(239, 68, 68, 0.22);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      border-radius: 10px;
+      padding: 5px 11px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    @media (max-height: 520px) {
+      #madar-leaderboard {
+        top: 56px;
+        width: 205px;
+        padding: 7px 9px;
+      }
+      #madar-leaderboard .lb-list {
+        max-height: 68px;
+      }
+      #minimap-box {
+        width: 96px;
+        height: 96px;
+        bottom: 12px;
+        right: 12px;
+      }
+    }
+  </style>
 </head>
 <body>
   <!-- شاشة التحميل -->
   <div class="loading-screen" id="loading-screen">
     <div class="spinner"></div>
-    <h2>جاري تجهيز المعمل...</h2>
+    <h2>جاري تجهيز عالم المصانع الكيميائية...</h2>
   </div>
 
   <!-- شاشة البداية لتجاوز قيود المتصفح وإجبار وضع العرض -->
   <div id="rotate-prompt" style="position:fixed; top:0; left:0; width:100%; height:100%; background:#06070b; z-index:20000; display:flex; flex-direction:column; justify-content:center; align-items:center; color:#fff; text-align:center; padding:20px;">
-    <div style="font-size: 3.5rem; margin-bottom: 15px;">🎮🧪</div>
-    <h2>معمل مدار — نمط الألعاب ثلاثي الأبعاد</h2>
-    <p style="color:#b0bec5; margin: 10px 0 25px 0; max-width: 400px;">استمتع بالتجربة بالمنظور الأفقي وحركة الشخصية الحرة!</p>
-    <button id="start-lab-btn" style="background:#7c4dff; color:#fff; border:none; padding:14px 35px; border-radius:16px; font-size:1.15rem; font-weight:bold; cursor:pointer; box-shadow: 0 4px 20px rgba(124,77,255,0.5);">
-      دخول المعمل والبدء 🚀
+    <div style="font-size: 3.5rem; margin-bottom: 15px;">🏭🧪</div>
+    <h2>تايكون المعمل الكيميائي — MADAR</h2>
+    <p style="color:#b0bec5; margin: 10px 0 25px 0; max-width: 420px;">ابنِ مصنعك خطوة بخطوة، اربط الأدوار، اكتشف المواد، وتنافس في عالم يضم حتى 10 لاعبين!</p>
+    <button id="start-lab-btn" type="button" style="background:#7c4dff; color:#fff; border:none; padding:14px 35px; border-radius:16px; font-size:1.15rem; font-weight:bold; cursor:pointer; box-shadow: 0 4px 20px rgba(124,77,255,0.5);">
+      دخول العالم والبدء 🚀
     </button>
   </div>
 
   <div id="portrait-warn" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; z-index:19000; background:rgba(6,7,11,.97); color:#fff; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:8px;">
     <div style="font-size:3.2rem">📱↻</div>
     <b>لف الموبايل بالعرض</b>
-    <span style="color:#9ca3af">المعمل بيشتغل بالوضع العرضي</span>
+    <span style="color:#9ca3af">اللعبة تعمل بالوضع العرضي</span>
   </div>
 
   <div id="canvas-container">
     <div id="stage" style="touch-action: none; user-select: none; -webkit-user-select: none;">
-      <!-- شريط المعلومات العلوي -->
-      <div id="hud">
-        <div class="chip">🌡️ <b id="hud-temp">25</b>°م</div>
-        <div class="chip" id="hud-rx">⚗️ اختر مادتين لتبدأ التجربة</div>
+      <!-- الشريط العلوي: خروج + العالم + الفهرس + Rebirth -->
+      <div id="top-bar">
+        <button id="exit-game-btn" class="madar-btn exit-btn" type="button">🚪 خروج</button>
+        <div class="world-pill" id="hud-world">🌐 <span id="world-name-label">عالم #1</span> (<b id="world-players-count">1/10</b>)</div>
+        <button id="open-codex-btn" class="madar-btn" type="button">📖 الفهرس</button>
+        <button id="open-rebirth-btn" class="madar-btn rebirth-btn" type="button">♻️ Rebirth</button>
       </div>
 
-      <!-- زر سريع لفتح/إخفاء لوحة المواد حتى لا تحجب الشاشة -->
-      <button id="toggle-panel-btn" type="button" style="position: absolute; top: 20px; left: 20px; z-index: 60; background: rgba(15, 23, 42, 0.85); color: #fff; border: 1px solid rgba(124, 77, 255, 0.5); padding: 9px 16px; border-radius: 12px; font-weight: bold; cursor: pointer; backdrop-filter: blur(8px);">
-        🧪 المواد
-      </button>
-      
-      <!-- عصا التحكم (الأنالوج) على الشمال مع عزل اللمس لعدم تعارضه مع دوران الكاميرا -->
-      <div id="game-controls" style="position: absolute; bottom: 26px; left: 28px; display: flex; gap: 16px; align-items: flex-end; pointer-events: none; z-index: 40; user-select: none; -webkit-user-select: none; touch-action: none;">
+      <!-- عداد الفلوس والدخل في أعلى اليمين -->
+      <div id="tycoon-hud">
+        <span id="tycoon-part-badge" style="color:#7dd3fc;">P1</span>
+        <span>💰 <b id="tycoon-money">0$</b></span>
+        <span style="color:#86efac;font-size:0.75rem;" id="tycoon-rate">(+0$/ث)</span>
+      </div>
+
+      <!-- لوحة التصنيف الحية (10 لاعبين كحد أقصى في العالم) -->
+      <div id="madar-leaderboard" aria-label="تصنيف اللاعبين في العالم">
+        <div class="lb-head">
+          <span>🏆 تصنيف العالم</span>
+          <span id="lb-cap">حد أقصى 10</span>
+        </div>
+        <div class="lb-first" id="lb-first-place">
+          <span>👑 #1: <b id="lb-first-name">---</b></span>
+          <span id="lb-first-money">0$</span>
+        </div>
+        <div class="lb-list" id="lb-players-list"></div>
+        <div class="lb-me-box" id="lb-my-rank">
+          <span>ترتيبك: <b id="lb-my-pos">#1</b></span>
+          <span>فلوسك: <b id="lb-my-money">0$</b></span>
+        </div>
+      </div>
+
+      <!-- عصا التحكم (الأنالوج) على الشمال -->
+      <div id="game-controls" style="position: absolute; bottom: 24px; left: 26px; display: flex; gap: 16px; align-items: flex-end; pointer-events: none; z-index: 45; user-select: none; -webkit-user-select: none; touch-action: none;">
         <div id="joystick-zone" style="width: 124px; height: 124px; background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.22); border-radius: 50%; position: relative; pointer-events: auto; backdrop-filter: blur(5px); touch-action: none;">
           <div id="joystick-knob" style="width: 48px; height: 48px; background: #7c4dff; border-radius: 50%; position: absolute; top: 38px; left: 38px; box-shadow: 0 4px 12px rgba(124,77,255,0.55); pointer-events: none;"></div>
         </div>
       </div>
 
+      <!-- خريطة مصغرة ومؤشر اتجاه -->
+      <div id="minimap-box" aria-label="خريطة مصغرة">
+        <canvas id="minimap-canvas" width="124" height="124"></canvas>
+      </div>
+
+      <div id="tycoon-pad-prompt"></div>
       <div id="toast" hidden></div>
       <div id="nogl" hidden><b>جهازك لا يدعم الرسوم ثلاثية الأبعاد (WebGL)</b></div>
     </div>
-
-    <!-- لوحة التحكم الجانبية للمواد الكيميائية -->
-    <aside id="panel" class="collapsed">
-      <button class="grab" id="grab" type="button" aria-label="طي أو فتح اللوحة">›</button>
-      <div class="tabs" role="tablist">
-        <button class="tab on" type="button" data-tab="mix">🧪 المواد</button>
-        <button class="tab" type="button" data-tab="ctl">🔥 التحكم</button>
-        <button class="tab" type="button" data-tab="res">📋 النتيجة<i id="dot" hidden></i></button>
-      </div>
-
-      <section class="pane on" id="pane-mix">
-        <p class="hint">اضغط على مادة (أو على زجاجتها في المعمل) لتُصبّ في الكأس.</p>
-        <div id="reagents" class="reagents"></div>
-        <button id="btn-reset" class="btn-reset" type="button">🧹 تفريغ الكأس</button>
-      </section>
-
-      <section class="pane" id="pane-ctl">
-        <label class="ctl"><span>🔥 قوة الموقد <b id="v-heat">0٪</b></span><input id="heat" type="range" min="0" max="100" value="0"></label>
-        <label class="ctl"><span>💡 زاوية الضوء <b id="v-light">0°</b></span><input id="light" type="range" min="0" max="90" value="0"></label>
-        <div class="gauge"><small>تقدّم التفاعل</small><div class="bar"><i id="g-prog"></i></div></div>
-      </section>
-
-      <section class="pane" id="pane-res">
-        <p id="res-empty" class="hint">لسه ما حصلش تفاعل.</p>
-        <div id="res-box" hidden>
-          <h3 id="res-name"></h3>
-          <div id="res-eq" dir="ltr"></div>
-          <div id="res-obs" class="obs"></div>
-          <p id="res-why"></p>
-        </div>
-      </section>
-    </aside>
   </div>
 
-  <script type="module" src="js/lab.js?v=11"></script>
-  <script>
-    // فتح وغلق لوحة المواد بسهولة دون حجب الشاشة
-    const panelEl = document.getElementById('panel');
-    const grabBtn = document.getElementById('grab');
-    const togglePanelBtn = document.getElementById('toggle-panel-btn');
-    function togglePanel(forceState) {
-      if (!panelEl) return;
-      const nextCollapsed = typeof forceState === 'boolean' ? forceState : !panelEl.classList.contains('collapsed');
-      panelEl.classList.toggle('collapsed', nextCollapsed);
-      if (grabBtn) grabBtn.textContent = nextCollapsed ? '›' : '‹';
-    }
-    grabBtn?.addEventListener('click', () => togglePanel());
-    togglePanelBtn?.addEventListener('click', () => togglePanel());
+  <!-- نافذة متجر الملابس (تفتح وتغلق تلقائياً عند الوقوف على الدايرة أمام المحل أو الخروج منها) -->
+  <div class="madar-overlay" id="shop-modal" aria-hidden="true">
+    <div class="madar-modal">
+      <div class="madar-modal-head">
+        <h3 id="shop-title">👕 متجر الملابس وتخصيص الشخصية</h3>
+        <button type="button" class="madar-close-btn" id="close-shop-btn">✕</button>
+      </div>
+      <div id="shop-items-container"></div>
+    </div>
+  </div>
 
-    // تبديل التبويبات داخل اللوحة
-    document.querySelectorAll('#panel .tab[data-tab]').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        const target = tab.getAttribute('data-tab');
-        document.querySelectorAll('#panel .tab').forEach((t) => t.classList.toggle('on', t === tab));
-        document.querySelectorAll('#panel .pane').forEach((p) => p.classList.toggle('on', p.id === `pane-${target}`));
-      });
+  <!-- نافذة فهرس المواد الكيميائية (Chemical Codex) -->
+  <div class="madar-overlay" id="codex-modal" aria-hidden="true">
+    <div class="madar-modal">
+      <div class="madar-modal-head">
+        <h3>📖 فهرس المواد الكيميائية (<span id="codex-progress">0 / 0</span>)</h3>
+        <button type="button" class="madar-close-btn" id="close-codex-btn">✕</button>
+      </div>
+      <div id="codex-items-container"></div>
+    </div>
+  </div>
+
+  <!-- نافذة ملخص وتأكيد الـ Rebirth -->
+  <div class="madar-overlay" id="rebirth-modal" aria-hidden="true">
+    <div class="madar-modal">
+      <div class="madar-modal-head">
+        <h3>♻️ نظام الـ Rebirth (حتى 3 مراحل)</h3>
+        <button type="button" class="madar-close-btn" id="close-rebirth-btn">✕</button>
+      </div>
+      <div id="rebirth-summary-container"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/lab.js?v=12"></script>
+  <script>
+    // زر الخروج من اللعبة مع حفظ التقدم
+    document.getElementById('exit-game-btn')?.addEventListener('click', () => {
+      try { window.dispatchEvent(new Event('beforeunload')); } catch (_) {}
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      window.location.href = 'dashboard.html';
     });
 
-    // دخول المعمل: ملء الشاشة أولًا، ثم قفل الوضع العرضي
+    // إغلاق النوافذ المنبثقة
+    document.getElementById('close-shop-btn')?.addEventListener('click', () => {
+      document.getElementById('shop-modal')?.classList.remove('open');
+    });
+    document.getElementById('close-codex-btn')?.addEventListener('click', () => {
+      document.getElementById('codex-modal')?.classList.remove('open');
+    });
+    document.getElementById('close-rebirth-btn')?.addEventListener('click', () => {
+      document.getElementById('rebirth-modal')?.classList.remove('open');
+    });
+
+    // دخول العالم: ملء الشاشة أولًا، ثم قفل الوضع العرضي
     const gate = document.getElementById('rotate-prompt');
     const warn = document.getElementById('portrait-warn');
     let entered = false;
     function checkPortrait() {
       if (warn) warn.style.display = (entered && window.innerHeight > window.innerWidth) ? 'flex' : 'none';
     }
-    document.getElementById('start-lab-btn').addEventListener('click', async () => {
+    document.getElementById('start-lab-btn')?.addEventListener('click', async () => {
       entered = true;
       const root = document.documentElement;
       try {
@@ -137,7 +432,7 @@
       try {
         if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
       } catch (err) { console.log('orientation:', err); }
-      gate.style.display = 'none';
+      if (gate) gate.style.display = 'none';
       checkPortrait();
     });
 
@@ -145,7 +440,7 @@
       if (!document.fullscreenElement && entered) {
         entered = false;
         try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
-        gate.style.display = 'flex';
+        if (gate) gate.style.display = 'flex';
         checkPortrait();
       }
     });
