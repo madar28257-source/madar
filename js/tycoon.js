@@ -1,9 +1,15 @@
 // ==========================================
-// 🏭 نظام التايكون الرئيسي — حفظ تلقائي + أدوار + آلات + تصادم + لافتات + لمبة
+// 🏭 نظام التايكون الكيميائي — أدوار + ربط رأسي + تصادم صلب + سلم سلس + تصنيف 10 لاعبين
 // ==========================================
 
 import * as THREE from 'three';
-import { PARTS_DATA } from './tycoon-data.js';
+import {
+  PARTS_DATA,
+  WORLD_CAPACITY,
+  CHEMICAL_CODEX_NOTES,
+  REBIRTH_TIERS,
+  OUTFIT_SHOP_ITEMS,
+} from './tycoon-data.js';
 import { createLeaderboard, formatMoney } from './leaderboard.js';
 
 const FLOOR_HEIGHT = 3.0;
@@ -12,21 +18,22 @@ const BELT_BASE_Z = -1.2;
 const BELT_LENGTH = 5.4;
 const BELT_HALF_LEN = BELT_LENGTH / 2;
 const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
+const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
 
 function createMaterialGeometry(shape, scale = 1) {
   let geo;
   if (shape === 'cylinder') {
-    geo = new THREE.CylinderGeometry(0.24, 0.24, 0.44, 18);
+    geo = new THREE.CylinderGeometry(0.23, 0.23, 0.42, 20);
   } else if (shape === 'octa') {
-    geo = new THREE.OctahedronGeometry(0.3, 0);
+    geo = new THREE.OctahedronGeometry(0.29, 0);
   } else {
-    geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+    geo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
   }
   geo.scale(scale, scale, scale);
   return geo;
 }
 
-function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.88)', textColor = '#fef08a') {
+function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.9)', textColor = '#fef08a') {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
@@ -42,7 +49,7 @@ function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.88)', textColor = '#
   ctx.stroke();
 
   ctx.fillStyle = textColor;
-  ctx.font = 'bold 34px Tahoma, Arial, sans-serif';
+  ctx.font = 'bold 32px Tahoma, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 256, 65);
@@ -72,78 +79,299 @@ export function createTycoonSystem({
   let buyCooldown = 0;
   let coatToggleCooldown = 0;
   let saveTimer = 0;
+  let lbUiTimer = 0;
 
   let coatOwned = false;
   let coatEquipped = false;
+  let equippedOutfitId = OUTFIT_SHOP_ITEMS[0].id;
+  let ownedOutfits = [OUTFIT_SHOP_ITEMS[0].id];
+  let discoveredMaterials = [];
+  let rebirthCount = 0;
   let rebirthPortalActive = false;
   let rebirthTriggered = false;
   let isRestoringSave = false;
 
   const stageEl = document.getElementById('stage') || document.body;
+  const promptEl = document.getElementById('tycoon-pad-prompt') || (() => {
+    const el = document.createElement('div');
+    el.id = 'tycoon-pad-prompt';
+    stageEl.appendChild(el);
+    return el;
+  })();
 
-  const hudEl = document.createElement('div');
-  hudEl.id = 'tycoon-hud';
-  hudEl.style.cssText = `
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    z-index: 35;
-    pointer-events: none;
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    background: rgba(15, 23, 42, 0.88);
-    border: 1px solid rgba(250, 204, 21, 0.4);
-    color: #fef08a;
-    padding: 7px 12px;
-    border-radius: 10px;
-    font-weight: 700;
-    font-size: 0.82rem;
-    backdrop-filter: blur(8px);
-  `;
-  hudEl.innerHTML = `
-    <span id="tycoon-part-badge" style="color:#7dd3fc;">P1</span>
-    <span>💰 <b id="tycoon-money">0$</b></span>
-    <span style="color:#86efac;font-size:0.74rem;" id="tycoon-rate">(+0$/ث)</span>
-  `;
-  stageEl.appendChild(hudEl);
-
-  const promptEl = document.createElement('div');
-  promptEl.id = 'tycoon-pad-prompt';
-  promptEl.style.cssText = `
-    position: absolute;
-    bottom: 72px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 36;
-    background: rgba(15, 23, 42, 0.92);
-    border: 1px solid rgba(74, 222, 128, 0.55);
-    color: #f8fafc;
-    padding: 6px 14px;
-    border-radius: 999px;
-    font-size: 0.78rem;
-    font-weight: 700;
-    display: none;
-    pointer-events: none;
-    white-space: nowrap;
-  `;
-  stageEl.appendChild(promptEl);
-
-  const moneyText = hudEl.querySelector('#tycoon-money');
-  const rateText = hudEl.querySelector('#tycoon-rate');
-  const partBadge = hudEl.querySelector('#tycoon-part-badge');
+  const moneyText = document.getElementById('tycoon-money');
+  const rateText = document.getElementById('tycoon-rate');
+  const partBadge = document.getElementById('tycoon-part-badge');
 
   const leaderboard = createLeaderboard({ playerName: 'محمد' });
+
+  // لافتة الاسم الأول فوق قاعدة المصنع
+  const factorySign = makeTextSprite('مصنع محمد', 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
+  factorySign.position.set(0, 2.2, 4.7);
+  factorySign.scale.set(2.6, 0.65, 1);
+  scene.add(factorySign);
 
   function getCurrentPart() {
     return PARTS_DATA[partIndex] || PARTS_DATA[0];
   }
 
+  function getRebirthBonuses() {
+    const tierIdx = Math.min(rebirthCount, REBIRTH_TIERS.length) - 1;
+    if (tierIdx < 0) return { moneyMult: 1, speedMult: 1 };
+    const t = REBIRTH_TIERS[tierIdx];
+    return {
+      moneyMult: t.permanentMoneyMult || 1,
+      speedMult: t.permanentSpeedMult || 1,
+    };
+  }
+
+  function getOutfitById(id) {
+    return OUTFIT_SHOP_ITEMS.find((item) => item.id === id) || OUTFIT_SHOP_ITEMS[0];
+  }
+
+  function applyEquippedOutfitVisual() {
+    const outfit = getOutfitById(equippedOutfitId);
+    const showVisual = Boolean(coatEquipped || equippedOutfitId !== OUTFIT_SHOP_ITEMS[0].id);
+    onCoatChange?.(showVisual, outfit.colorHex);
+  }
+
+  function renderCodexModal() {
+    const container = document.getElementById('codex-items-container');
+    const progEl = document.getElementById('codex-progress');
+    if (!container) return;
+
+    const allMaterials = [];
+    for (const part of PARTS_DATA) {
+      for (const fl of part.floors) {
+        for (const m of fl.materials) {
+          if (!allMaterials.some((x) => x.id === m.id)) {
+            allMaterials.push(m);
+          }
+        }
+      }
+    }
+
+    if (progEl) {
+      progEl.textContent = `${discoveredMaterials.length} / ${allMaterials.length}`;
+    }
+
+    container.innerHTML = allMaterials
+      .map((m) => {
+        const unlocked = discoveredMaterials.includes(m.id);
+        const note = CHEMICAL_CODEX_NOTES[m.id] || 'مركب كيميائي ضمن سلاسل الإنتاج والتجارب في العلوم المتكاملة.';
+        return `
+          <div style="padding:10px;margin-bottom:8px;border-radius:12px;border:1px solid ${
+            unlocked ? 'rgba(74,222,128,0.4)' : 'rgba(148,163,184,0.2)'
+          };background:${unlocked ? 'rgba(22,163,74,0.12)' : 'rgba(30,41,59,0.5)'};">
+            <div style="display:flex;justify-content:space-between;font-weight:bold;">
+              <span>${unlocked ? `${m.name} (${m.formula})` : '??? مادة غير مكتشفة'}</span>
+              <span style="color:#fde047;">${unlocked ? formatMoney(m.baseValue) : 'مغلق'}</span>
+            </div>
+            <p style="margin:6px 0 0;font-size:0.8rem;color:#cbd5e1;">
+              ${unlocked ? note : 'شغّل الآلات في الأدوار لاكتشاف المادة وتسجيل معلومتها العلمية.'}
+            </p>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function recordMaterialDiscovery(mat) {
+    if (!mat || !mat.id) return;
+    if (!discoveredMaterials.includes(mat.id)) {
+      discoveredMaterials.push(mat.id);
+      if (!isRestoringSave) {
+        onToast?.(`✨ اكتشاف مادة جديدة: ${mat.name} (${mat.formula})`);
+      }
+      renderCodexModal();
+    }
+  }
+
+  function renderShopModal() {
+    const container = document.getElementById('shop-items-container');
+    if (!container) return;
+
+    container.innerHTML = OUTFIT_SHOP_ITEMS.map((item) => {
+      const owned = ownedOutfits.includes(item.id);
+      const equipped = equippedOutfitId === item.id;
+      const swatchColor = `#${item.colorHex.toString(16).padStart(6, '0')}`;
+
+      let btnLabel = `شراء (${formatMoney(item.price)})`;
+      if (equipped) btnLabel = 'مرتدى حاليًا ✓';
+      else if (owned) btnLabel = 'ارتداء';
+
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;margin-bottom:8px;border-radius:12px;background:rgba(30,41,59,0.65);border:1px solid rgba(255,255,255,0.12);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="width:22px;height:22px;border-radius:50%;background:${swatchColor};border:2px solid #fff;display:inline-block;"></span>
+            <div>
+              <div style="font-weight:bold;">${item.name}</div>
+              <div style="font-size:0.75rem;color:#94a3b8;">${item.badge}</div>
+            </div>
+          </div>
+          <button type="button" data-outfit-id="${item.id}" style="padding:7px 12px;border-radius:10px;border:none;cursor:pointer;font-weight:bold;background:${
+            equipped ? '#16a34a' : owned ? '#0284c7' : '#7c4dff'
+          };color:#fff;">
+            ${btnLabel}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('button[data-outfit-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-outfit-id');
+        const item = getOutfitById(id);
+        if (ownedOutfits.includes(id)) {
+          equippedOutfitId = id;
+          coatEquipped = true;
+          applyEquippedOutfitVisual();
+          saveProgress();
+          renderShopModal();
+          onToast?.(`تم ارتداء: ${item.name}`);
+        } else if (money >= item.price) {
+          money -= item.price;
+          ownedOutfits.push(id);
+          equippedOutfitId = id;
+          coatOwned = true;
+          coatEquipped = true;
+          applyEquippedOutfitVisual();
+          refreshHud();
+          saveProgress();
+          renderShopModal();
+          onToast?.(`تم شراء وارتداء: ${item.name}`);
+        } else {
+          showNeedMoney(item.price, item.name);
+        }
+      });
+    });
+  }
+
+  function renderRebirthModal() {
+    const container = document.getElementById('rebirth-summary-container');
+    if (!container) return;
+
+    const nextTierIdx = Math.min(rebirthCount, REBIRTH_TIERS.length - 1);
+    const tierInfo = REBIRTH_TIERS[nextTierIdx];
+
+    container.innerHTML = `
+      <p style="margin-top:0;color:#e2e8f0;font-size:0.88rem;">
+        المرحلة الحالية: <b>Rebirth ${rebirthCount} / ${REBIRTH_TIERS.length}</b> — ${tierInfo.title}
+      </p>
+      <div style="padding:10px;border-radius:12px;background:rgba(34,197,94,0.12);border:1px solid rgba(74,222,128,0.35);margin-bottom:10px;">
+        <div style="font-weight:bold;color:#86efac;margin-bottom:4px;">ما سيستمر معك:</div>
+        <ul style="margin:0;padding-right:18px;font-size:0.82rem;">
+          ${tierInfo.keeps.map((k) => `<li>${k}</li>`).join('')}
+          <li>مضاعف أرباح دائم: ×${tierInfo.permanentMoneyMult} وسرعة إنتاج ×${tierInfo.permanentSpeedMult}</li>
+        </ul>
+      </div>
+      <div style="padding:10px;border-radius:12px;background:rgba(239,68,68,0.12);border:1px solid rgba(248,113,113,0.35);margin-bottom:14px;">
+        <div style="font-weight:bold;color:#fca5a5;margin-bottom:4px;">ما سيتجدد في الجولة:</div>
+        <ul style="margin:0;padding-right:18px;font-size:0.82rem;">
+          ${tierInfo.resets.map((r) => `<li>${r}</li>`).join('')}
+        </ul>
+      </div>
+      <button id="confirm-rebirth-btn" type="button" style="width:100%;padding:10px;border-radius:12px;border:none;background:#7c4dff;color:#fff;font-weight:bold;cursor:pointer;">
+        تأكيد تنفيذ Rebirth الآن ♻️
+      </button>
+    `;
+
+    document.getElementById('confirm-rebirth-btn')?.addEventListener('click', () => {
+      document.getElementById('rebirth-modal')?.classList.remove('open');
+      triggerRebirth();
+    });
+  }
+
+  document.getElementById('open-codex-btn')?.addEventListener('click', () => {
+    renderCodexModal();
+    document.getElementById('codex-modal')?.classList.add('open');
+  });
+
+  document.getElementById('open-rebirth-btn')?.addEventListener('click', () => {
+    renderRebirthModal();
+    document.getElementById('rebirth-modal')?.classList.add('open');
+  });
+
   function refreshHud() {
     const part = getCurrentPart();
-    if (partBadge) partBadge.textContent = `P${part.partNumber}`;
+    if (partBadge) partBadge.textContent = `P${part.partNumber}${rebirthCount > 0 ? `·R${rebirthCount}` : ''}`;
     if (moneyText) moneyText.textContent = formatMoney(money);
     if (rateText) rateText.textContent = `(+${formatMoney(incomePerSec)}/ث)`;
+  }
+
+  function updateWorldLeaderboardUI(playerStateRef = null) {
+    const firstNameEl = document.getElementById('lb-first-name');
+    const firstMoneyEl = document.getElementById('lb-first-money');
+    const listEl = document.getElementById('lb-players-list');
+    const myPosEl = document.getElementById('lb-my-pos');
+    const myMoneyEl = document.getElementById('lb-my-money');
+    const countEl = document.getElementById('world-players-count');
+
+    const rawEntries = Array.isArray(leaderboard.getEntries?.())
+      ? leaderboard.getEntries()
+      : [{ id: 'me', name: 'محمد', money, isMe: true }];
+
+    const entries = rawEntries.slice(0, WORLD_CAPACITY).sort((a, b) => (b.money || 0) - (a.money || 0));
+
+    if (countEl) {
+      countEl.textContent = `${entries.length}/${WORLD_CAPACITY}`;
+    }
+
+    const first = entries[0];
+    if (first && firstNameEl) firstNameEl.textContent = first.name || '---';
+    if (first && firstMoneyEl) firstMoneyEl.textContent = formatMoney(first.money || 0);
+
+    const myIdx = entries.findIndex((e) => e.isMe);
+    if (myPosEl) myPosEl.textContent = `#${myIdx >= 0 ? myIdx + 1 : 1}`;
+    if (myMoneyEl) myMoneyEl.textContent = formatMoney(money);
+
+    if (listEl) {
+      listEl.innerHTML = entries
+        .map(
+          (row, idx) => `
+          <div class="lb-row ${row.isMe ? 'is-me' : ''}">
+            <span>#${idx + 1} ${row.name}</span>
+            <span>${formatMoney(row.money || 0)}</span>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    // رسم الخريطة المصغرة ومؤشر الاتجاه
+    const mmCanvas = document.getElementById('minimap-canvas');
+    const pPos = playerStateRef || getPlayerPos?.();
+    if (mmCanvas && pPos) {
+      const ctx = mmCanvas.getContext('2d');
+      const w = mmCanvas.width;
+      const h = mmCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+      ctx.fillRect(0, 0, w, h);
+
+      const scale = 1.45;
+      const cx = w / 2;
+      const cy = h / 2;
+      const toMapX = (wx) => Math.max(8, Math.min(w - 8, cx + wx * scale));
+      const toMapY = (wz) => Math.max(8, Math.min(h - 8, cy + wz * scale));
+
+      // مصنع اللاعب
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(toMapX(0) - 5, toMapY(0) - 5, 10, 10);
+
+      // دايرة محل الملابس
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.arc(toMapX(SHOP_CIRCLE_POS.x), toMapY(SHOP_CIRCLE_POS.z), 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // موقع اللاعب الحالي
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(toMapX(pPos.x), toMapY(pPos.z), 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function saveProgress() {
@@ -152,8 +380,12 @@ export function createTycoonSystem({
       const payload = {
         partIndex,
         money,
+        rebirthCount,
         coatOwned,
         coatEquipped,
+        equippedOutfitId,
+        ownedOutfits,
+        discoveredMaterials,
         floorSteps: floorRuntime.map((f) => f.stepIndex),
         playerPos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
       };
@@ -214,6 +446,31 @@ export function createTycoonSystem({
     return { group, ring };
   }
 
+  // دايرة متجر الملابس داخل العالم
+  const shopBoothGroup = new THREE.Group();
+  shopBoothGroup.position.copy(SHOP_CIRCLE_POS);
+  const shopRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.05, 1.45, 36),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+  );
+  shopRing.rotation.x = -Math.PI / 2;
+  shopRing.position.y = 0.04;
+  const shopCircleFill = new THREE.Mesh(
+    new THREE.CircleGeometry(1.02, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+    })
+  );
+  shopCircleFill.rotation.x = -Math.PI / 2;
+  shopCircleFill.position.y = 0.045;
+  const shopLabel = makeTextSprite('👕 محل الملابس (قف على الدايرة)', 'rgba(8, 47, 73, 0.9)', '#bae6fd');
+  shopLabel.position.set(0, 1.65, 0);
+  shopBoothGroup.add(shopRing, shopCircleFill, shopLabel);
+  scene.add(shopBoothGroup);
+
   const coatRedPadGroup = new THREE.Group();
   coatRedPadGroup.visible = false;
   const redSquare = new THREE.Mesh(
@@ -242,7 +499,7 @@ export function createTycoonSystem({
   function setCoatState(equipped) {
     if (!coatOwned) return;
     coatEquipped = Boolean(equipped);
-    onCoatChange?.(coatEquipped);
+    applyEquippedOutfitVisual();
     saveProgress();
   }
 
@@ -283,6 +540,7 @@ export function createTycoonSystem({
   let activePad = null;
   let drops = [];
   let spawnTimer = 0;
+  let shopModalAutoOpened = false;
 
   let roadMesh = null;
   let greeneryGroup = null;
@@ -339,36 +597,54 @@ export function createTycoonSystem({
     floorSlab.receiveShadow = true;
     fGroup.add(floorSlab);
 
+    // أنبوب ربط رأسي يصل الأدوار ببعضها لإظهار التسلسل الإنتاجي
+    if (floorIdx > 0) {
+      const pipeMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.45, roughness: 0.35 });
+      const riserPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, FLOOR_HEIGHT, 14), pipeMat);
+      riserPipe.position.set(4.6, -FLOOR_HEIGHT / 2, -3.5);
+      fGroup.add(riserPipe);
+    }
+
+    // سير ناقل بتفاصيل أنظف (إطار معدني + مسار مركزي + بكرات طرفية)
     const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
     const beltGroup = new THREE.Group();
     beltGroup.position.set(beltX, 0.14, BELT_BASE_Z);
     fGroup.add(beltGroup);
 
     const beltBed = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1, 0.24, BELT_LENGTH),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 })
+      new THREE.BoxGeometry(1.16, 0.22, BELT_LENGTH),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.35, roughness: 0.45 })
     );
     beltBed.castShadow = true;
     beltGroup.add(beltBed);
 
     const beltStripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.26, BELT_LENGTH - 0.2),
-      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+      new THREE.BoxGeometry(0.84, 0.05, BELT_LENGTH - 0.16),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.35 })
     );
-    beltStripe.position.y = 0.01;
+    beltStripe.position.y = 0.11;
     beltGroup.add(beltStripe);
 
+    const rollerGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.2, 14);
+    rollerGeo.rotateZ(Math.PI / 2);
+    const rollerMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5, roughness: 0.35 });
+    for (const rz of [-BELT_HALF_LEN + 0.15, 0, BELT_HALF_LEN - 0.15]) {
+      const roller = new THREE.Mesh(rollerGeo, rollerMat);
+      roller.position.set(0, 0.04, rz);
+      beltGroup.add(roller);
+    }
+
     const dropperMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.95, 0.85),
-      new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.4 })
+      new THREE.BoxGeometry(1.24, 0.95, 0.88),
+      new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.38 })
     );
     dropperMesh.position.set(beltX, 1.15, BELT_BASE_Z - BELT_HALF_LEN - 0.35);
     dropperMesh.castShadow = true;
     fGroup.add(dropperMesh);
 
     const collectorMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.35, 0.28, 0.95),
-      new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.4 })
+      new THREE.BoxGeometry(1.38, 0.28, 0.98),
+      new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.38 })
     );
     collectorMesh.position.set(beltX, 0.14, BELT_BASE_Z + BELT_HALF_LEN + 0.55);
     fGroup.add(collectorMesh);
@@ -382,25 +658,37 @@ export function createTycoonSystem({
       mGroup.position.set(beltX, 0.14, mz);
       mGroup.visible = false;
 
-      const arch = new THREE.Mesh(
-        new THREE.BoxGeometry(1.3, 1.15, 0.42),
-        new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.35 })
+      const leftPillar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 1.1, 0.46),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 })
       );
-      arch.position.y = 0.65;
-      arch.castShadow = true;
-      mGroup.add(arch);
+      leftPillar.position.set(-0.55, 0.55, 0);
+      leftPillar.castShadow = true;
 
-      const core = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.26, 0.48),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 })
+      const rightPillar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 1.1, 0.46),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 })
       );
-      core.position.y = 0.82;
-      mGroup.add(core);
+      rightPillar.position.set(0.55, 0.55, 0);
+      rightPillar.castShadow = true;
 
-      const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.82)', '#e0f2fe');
-      mLabel.position.set(0, 1.65, 0);
+      const topHood = new THREE.Mesh(
+        new THREE.BoxGeometry(1.34, 0.28, 0.5),
+        new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.32 })
+      );
+      topHood.position.set(0, 1.15, 0);
+      topHood.castShadow = true;
+
+      const statusLed = new THREE.Mesh(
+        new THREE.SphereGeometry(0.08, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+      );
+      statusLed.position.set(0, 1.35, 0);
+
+      const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.85)', '#e0f2fe');
+      mLabel.position.set(0, 1.72, 0);
       mLabel.scale.set(2.0, 0.5, 1);
-      mGroup.add(mLabel);
+      mGroup.add(leftPillar, rightPillar, topHood, statusLed, mLabel);
 
       fGroup.add(mGroup);
 
@@ -411,10 +699,10 @@ export function createTycoonSystem({
         box: {
           minX: beltX - 0.68,
           maxX: beltX + 0.68,
-          minZ: mz - 0.26,
-          maxZ: mz + 0.26,
+          minZ: mz - 0.27,
+          maxZ: mz + 0.27,
           yMin: yBase,
-          yMax: yBase + 1.35,
+          yMax: yBase + 1.4,
           activeWhen: () => entry.unlocked,
         },
       };
@@ -504,22 +792,23 @@ export function createTycoonSystem({
     shapesGroup.add(deco1, deco2);
     fGroup.add(shapesGroup);
 
+    // الجدار يبدأ مخفياً ويُبنى بالفلوس فقط عند شراء "سور الدور"
     const wallGroup = new THREE.Group();
     wallGroup.visible = false;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(11, 2.4, 0.22), wallMat);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(11, 2.4, 0.24), wallMat);
     backWall.position.set(0, 1.2, -4.35);
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.4, 8.8), wallMat);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.4, 8.8), wallMat);
     leftWall.position.set(-5.35, 1.2, 0);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.4, 8.8), wallMat);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.4, 8.8), wallMat);
     rightWall.position.set(5.35, 1.2, 0);
     wallGroup.add(backWall, leftWall, rightWall);
     fGroup.add(wallGroup);
 
     colliders.push(
-      { minX: -5.5, maxX: 5.5, minZ: -4.5, maxZ: -4.2, yMin: yBase, yMax: yBase + 2.4, activeWhen: () => wallGroup.visible },
-      { minX: -5.5, maxX: -5.2, minZ: -4.4, maxZ: 4.4, yMin: yBase, yMax: yBase + 2.4, activeWhen: () => wallGroup.visible },
-      { minX: 5.2, maxX: 5.5, minZ: -4.4, maxZ: 4.4, yMin: yBase, yMax: yBase + 2.4, activeWhen: () => wallGroup.visible }
+      { minX: -5.52, maxX: 5.52, minZ: -4.52, maxZ: -4.18, yMin: yBase, yMax: yBase + 2.5, activeWhen: () => wallGroup.visible },
+      { minX: -5.52, maxX: -5.18, minZ: -4.45, maxZ: 4.45, yMin: yBase, yMax: yBase + 2.5, activeWhen: () => wallGroup.visible },
+      { minX: 5.18, maxX: 5.52, minZ: -4.45, maxZ: 4.45, yMin: yBase, yMax: yBase + 2.5, activeWhen: () => wallGroup.visible }
     );
 
     let coatStandGroup = null;
@@ -569,7 +858,7 @@ export function createTycoonSystem({
       for (let s = 0; s < stepCount; s++) {
         const stepH = ((s + 1) / stepCount) * FLOOR_HEIGHT;
         const step = new THREE.Mesh(
-          new THREE.BoxGeometry(2.1, stepH, 0.34),
+          new THREE.BoxGeometry(2.2, stepH, 0.36),
           new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 })
         );
         step.position.set(0, stepH / 2, -s * 0.32);
@@ -652,7 +941,7 @@ export function createTycoonSystem({
       color: 0x64748b,
       onBuy: () => {
         wallGroup.visible = true;
-        if (!isRestoringSave) onToast?.('تم بناء سور الدور!');
+        if (!isRestoringSave) onToast?.('تم بناء سور الدور وحمايته!');
       },
     });
 
@@ -666,14 +955,14 @@ export function createTycoonSystem({
         onBuy: () => {
           coatStandGroup.visible = true;
           coatOwned = true;
+          if (!ownedOutfits.includes('coat_lab_white')) ownedOutfits.push('coat_lab_white');
+          equippedOutfitId = 'coat_lab_white';
           setCoatState(true);
           if (coatRedPadPos) {
             coatRedPadGroup.position.copy(coatRedPadPos);
             coatRedPadGroup.visible = true;
           }
-          if (!isRestoringSave) {
-            onToast?.('لبست البالطو الأبيض! اقف على المربع الأحمر لخلعه أو لبسه');
-          }
+          if (!isRestoringSave) onToast?.('لبست البالطو الأبيض! اقف على المربع الأحمر لخلعه أو لبسه');
         },
       });
     }
@@ -682,37 +971,37 @@ export function createTycoonSystem({
       steps.push({
         label: 'تمديد الشارع الخارجي',
         cost: floorData.roadCost,
-        padText: `الشارع الخارجي — ${fmtCost(floorData.roadCost)}`,
+        padText: `الشارع الخارجي - ${fmtCost(floorData.roadCost)}`,
         pos: new THREE.Vector3(0, yBase, -3.3),
         color: 0x475569,
         onBuy: () => {
           ensureRoadBuilt();
-          if (!isRestoringSave) onToast?.('تم بناء الشارع الخارجي للتصدير!');
+          if (!isRestoringSave) onToast?.('تم بناء الشارع الخارجي للتصدير');
         },
       });
 
       steps.push({
         label: 'الزرع والأشجار بالخارج',
         cost: floorData.greeneryCost,
-        padText: `الزرع والأشجار — ${fmtCost(floorData.greeneryCost)}`,
+        padText: `الزرع والأشجار - ${fmtCost(floorData.greeneryCost)}`,
         pos: new THREE.Vector3(1.6, yBase, -3.3),
         color: 0x16a34a,
         onBuy: () => {
           ensureGreeneryBuilt();
-          if (!isRestoringSave) onToast?.('تمت زراعة المساحة الخارجية والأشجار!');
+          if (!isRestoringSave) onToast?.('تمت زراعة المساحة الخارجية والأشجار');
         },
       });
 
       steps.push({
         label: 'عربية التصدير الكبيرة',
         cost: floorData.truckCost,
-        padText: `عربية التصدير — ${fmtCost(floorData.truckCost)}`,
+        padText: `عربية التصدير - ${fmtCost(floorData.truckCost)}`,
         pos: new THREE.Vector3(-1.6, yBase, -3.3),
         color: 0x0284c7,
         onBuy: () => {
           ensureRoadBuilt();
           ensureExportTruckBuilt();
-          if (!isRestoringSave) onToast?.('عربية التصدير جاهزة لتحميل الشحنات وتصديرها للخارج!');
+          if (!isRestoringSave) onToast?.('عربية التصدير جاهزة لتحميل الشحنات وتصديرها للخارج');
         },
       });
     }
@@ -721,12 +1010,12 @@ export function createTycoonSystem({
       steps.push({
         label: 'درع قمة المصنع',
         cost: floorData.trophyCost,
-        padText: `درع القمة — ${fmtCost(floorData.trophyCost)}`,
+        padText: `درع القمة - ${fmtCost(floorData.trophyCost)}`,
         pos: new THREE.Vector3(0, yBase, 1.3),
         color: 0xeab308,
         onBuy: () => {
           trophyMesh.visible = true;
-          if (!isRestoringSave) onToast?.('مبروك! قفلت الدور الخامس بنجاح!');
+          if (!isRestoringSave) onToast?.('مبروك! قفلت الدور الخامس بنجاح');
         },
       });
     }
@@ -735,7 +1024,7 @@ export function createTycoonSystem({
       steps.push({
         label: `سلم الدور ${floorIdx + 2}`,
         cost: floorData.extras.nextFloorCost,
-        padText: `سلم الدور ${floorIdx + 2} — ${fmtCost(floorData.extras.nextFloorCost)}`,
+        padText: `سلم الدور ${floorIdx + 2} - ${fmtCost(floorData.extras.nextFloorCost)}`,
         pos: new THREE.Vector3(0, yBase, 2.0),
         color: 0x16a34a,
         onBuy: () => {
@@ -878,12 +1167,11 @@ export function createTycoonSystem({
         }
       }
       isRestoringSave = false;
+    }
 
-      // تفعيل أول دور غير مكتمل
-      const nextUnfinished = floorRuntime.findIndex((f) => !f.completed);
-      if (nextUnfinished >= 0) {
-        activateFloor(nextUnfinished);
-      }
+    const nextUnfinished = floorRuntime.findIndex((f) => !f.completed);
+    if (nextUnfinished >= 0) {
+      activateFloor(nextUnfinished);
       checkAllFloorsCompleted();
     } else {
       activateFloor(0);
@@ -899,15 +1187,17 @@ export function createTycoonSystem({
 
     if (partIndex < PARTS_DATA.length - 1) {
       const nextIdx = partIndex + 1;
+      rebirthCount = Math.min(REBIRTH_TIERS.length, rebirthCount + 1);
       money = 0;
       recentEarned = 0;
       incomePerSec = 0;
       loadPart(nextIdx);
       setPlayerPos?.(0, 0, 2.2);
       saveProgress();
-      onToast?.(`انتقلت إلى ${PARTS_DATA[nextIdx].name}! صعوبة ومواد جديدة`);
+      onToast?.(`انتقلت إلى ${PARTS_DATA[nextIdx].name} (Rebirth ${rebirthCount})!`);
     } else {
-      onToast?.('أنت الآن في قمة Part 3 — أنهيت كل المراحل بنجاح!');
+      rebirthCount = REBIRTH_TIERS.length;
+      onToast?.('أنت الآن في قمة Part 3 — أنهيت كل المراحل بنجاح');
       rebirthTriggered = false;
     }
   }
@@ -920,8 +1210,10 @@ export function createTycoonSystem({
     const unlockedMachines = fRuntime.machineMeshes.filter((m) => m.unlocked);
     const matPool = floorData.materials;
     const mat = matPool[Math.floor(Math.random() * matPool.length)];
+    recordMaterialDiscovery(mat);
 
-    let mult = partData.moneyMultiplier || 1;
+    const rb = getRebirthBonuses();
+    let mult = (partData.moneyMultiplier || 1) * rb.moneyMult;
     for (const m of unlockedMachines) {
       mult *= m.data.mult;
     }
@@ -951,6 +1243,10 @@ export function createTycoonSystem({
 
   function updateDropsAndExport(dt) {
     const partData = getCurrentPart();
+    const rb = getRebirthBonuses();
+    const effSpawnInterval = Math.max(0.25, partData.spawnInterval / rb.speedMult);
+    const effBeltSpeed = partData.beltSpeed * rb.speedMult;
+
     let totalRate = 0;
 
     for (const fRuntime of floorRuntime) {
@@ -958,20 +1254,20 @@ export function createTycoonSystem({
       if (unlockedCount === 0) continue;
 
       const floorData = partData.floors[fRuntime.floorIdx];
-      let mult = partData.moneyMultiplier || 1;
+      let mult = (partData.moneyMultiplier || 1) * rb.moneyMult;
       for (const m of fRuntime.machineMeshes) {
         if (m.unlocked) mult *= m.data.mult;
       }
       const avgMat =
         floorData.materials.reduce((acc, item) => acc + item.baseValue, 0) /
         Math.max(1, floorData.materials.length);
-      totalRate += (avgMat * mult) / Math.max(0.25, partData.spawnInterval);
+      totalRate += (avgMat * mult) / effSpawnInterval;
     }
 
     incomePerSec = totalRate;
 
     spawnTimer += dt;
-    if (spawnTimer >= partData.spawnInterval) {
+    if (spawnTimer >= effSpawnInterval) {
       spawnTimer = 0;
       for (const fRuntime of floorRuntime) {
         const hasMachine = fRuntime.machineMeshes.some((m) => m.unlocked);
@@ -983,7 +1279,7 @@ export function createTycoonSystem({
 
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
-      d.z += partData.beltSpeed * dt;
+      d.z += effBeltSpeed * dt;
       d.mesh.position.z = d.z;
       d.mesh.rotation.y += 2.2 * dt;
 
@@ -1054,6 +1350,23 @@ export function createTycoonSystem({
 
     let nearPrompt = '';
 
+    const shopModal = document.getElementById('shop-modal');
+    const sdx = pPos.x - SHOP_CIRCLE_POS.x;
+    const sdz = pPos.z - SHOP_CIRCLE_POS.z;
+    const onShopCircle = Math.abs(pPos.y - SHOP_CIRCLE_POS.y) < 1.8 && sdx * sdx + sdz * sdz < 1.55 * 1.55;
+
+    if (onShopCircle) {
+      nearPrompt = '👕 متجر الملابس';
+      if (!shopModalAutoOpened && shopModal) {
+        shopModalAutoOpened = true;
+        renderShopModal();
+        shopModal.classList.add('open');
+      }
+    } else if (shopModalAutoOpened) {
+      shopModalAutoOpened = false;
+      shopModal?.classList.remove('open');
+    }
+
     for (const fRuntime of floorRuntime) {
       if (fRuntime.completed || fRuntime.stepIndex >= fRuntime.steps.length) continue;
       const step = fRuntime.steps[fRuntime.stepIndex];
@@ -1112,11 +1425,12 @@ export function createTycoonSystem({
     }
   }
 
-  function resolveHorizontalCollisions(pos, radius = 0.35) {
+  // تصادم صلب يمنع اختراق الجدران والآلات من كل الاتجاهات
+  function resolveHorizontalCollisions(pos, radius = 0.42) {
     for (const fRuntime of floorRuntime) {
       for (const c of fRuntime.colliders) {
         if (!c.activeWhen()) continue;
-        if (pos.y < c.yMin - 0.1 || pos.y > c.yMax) continue;
+        if (pos.y < c.yMin - 0.25 || pos.y > c.yMax) continue;
 
         const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
         const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
@@ -1125,15 +1439,33 @@ export function createTycoonSystem({
         const distSq = dx * dx + dz * dz;
 
         if (distSq < radius * radius) {
-          const dist = Math.sqrt(distSq) || 0.001;
-          const overlap = radius - dist;
-          pos.x += (dx / dist) * overlap;
-          pos.z += (dz / dist) * overlap;
+          let nx = dx;
+          let nz = dz;
+          const dist = Math.hypot(nx, nz);
+
+          if (dist < 0.0001) {
+            const centerX = (c.minX + c.maxX) * 0.5;
+            const centerZ = (c.minZ + c.maxZ) * 0.5;
+            nx = pos.x - centerX || 0;
+            nz = pos.z - centerZ || 1;
+            const len = Math.hypot(nx, nz) || 1;
+            nx /= len;
+            nz /= len;
+            pos.x = closestX + nx * (radius + 0.04);
+            pos.z = closestZ + nz * (radius + 0.04);
+          } else {
+            nx /= dist;
+            nz /= dist;
+            const overlap = radius - dist + 0.02;
+            pos.x += nx * overlap;
+            pos.z += nz * overlap;
+          }
         }
       }
     }
   }
 
+  // حساب ارتفاع الأرضية والسلم صعوداً وهبوطاً بسلاسة بين الأدوار
   function getGroundHeightAt(x, z, currentY = 0) {
     let bestY = 0;
 
@@ -1141,7 +1473,7 @@ export function createTycoonSystem({
       const inSlabX = Math.abs(x) <= 5.5;
       const inSlabZ = Math.abs(z) <= 4.5;
       if (inSlabX && inSlabZ) {
-        if (fRuntime.yBase === 0 || currentY >= fRuntime.yBase - 0.25) {
+        if (fRuntime.yBase === 0 || currentY >= fRuntime.yBase - 0.65) {
           bestY = Math.max(bestY, fRuntime.yBase);
         }
       }
@@ -1150,11 +1482,11 @@ export function createTycoonSystem({
         const sx = fRuntime.stairPos.x;
         const sz = fRuntime.stairPos.z;
         const stepCount = 10;
-        const totalDepth = stepCount * 0.32;
-        if (Math.abs(x - sx) <= 1.1 && z <= sz + 0.3 && z >= sz - totalDepth) {
-          const progress = Math.max(0, Math.min(1, (sz - z) / totalDepth));
+        const totalDepth = stepCount * 0.32 + 0.3;
+        if (Math.abs(x - sx) <= 1.25 && z <= sz + 0.45 && z >= sz - totalDepth) {
+          const progress = Math.max(0, Math.min(1, (sz - z) / (stepCount * 0.32)));
           const rampY = fRuntime.yBase + progress * FLOOR_HEIGHT;
-          if (currentY + 1.5 >= rampY) {
+          if (currentY + 1.85 >= rampY) {
             bestY = Math.max(bestY, rampY);
           }
         }
@@ -1164,7 +1496,7 @@ export function createTycoonSystem({
     return bestY;
   }
 
-  function update(dt) {
+  function update(dt, playerStateRef = null) {
     const safeDt = Math.min(0.05, dt || 0);
     updateDropsAndExport(safeDt);
     updateInteractions(safeDt);
@@ -1183,6 +1515,12 @@ export function createTycoonSystem({
 
     refreshHud();
     leaderboard.update(safeDt, money, getCurrentPart().partNumber);
+
+    lbUiTimer += safeDt;
+    if (lbUiTimer >= 0.35) {
+      lbUiTimer = 0;
+      updateWorldLeaderboardUI(playerStateRef);
+    }
   }
 
   function addMoney(amount) {
@@ -1191,15 +1529,24 @@ export function createTycoonSystem({
     saveProgress();
   }
 
-  // استرجاع التسجيل المحفوظ إن وُجد
   const saved = loadSavedProgress();
   if (saved) {
     money = Number(saved.money) || 0;
+    rebirthCount = Math.max(0, Math.min(REBIRTH_TIERS.length, Number(saved.rebirthCount) || 0));
+    if (Array.isArray(saved.ownedOutfits) && saved.ownedOutfits.length) {
+      ownedOutfits = [...new Set(saved.ownedOutfits)];
+    }
+    if (saved.equippedOutfitId) {
+      equippedOutfitId = saved.equippedOutfitId;
+    }
+    if (Array.isArray(saved.discoveredMaterials)) {
+      discoveredMaterials = [...new Set(saved.discoveredMaterials)];
+    }
     loadPart(Number(saved.partIndex) || 0, saved.floorSteps);
-    if (saved.coatOwned) {
+    if (saved.coatOwned || equippedOutfitId !== OUTFIT_SHOP_ITEMS[0].id) {
       coatOwned = true;
       coatEquipped = Boolean(saved.coatEquipped);
-      onCoatChange?.(coatEquipped);
+      applyEquippedOutfitVisual();
       const thirdFloor = floorRuntime[2];
       if (thirdFloor?.coatStandGroup) thirdFloor.coatStandGroup.visible = true;
       if (thirdFloor?.coatRedPadPos) {
@@ -1217,6 +1564,11 @@ export function createTycoonSystem({
   } else {
     loadPart(0);
   }
+
+  renderCodexModal();
+  renderShopModal();
+  renderRebirthModal();
+  updateWorldLeaderboardUI();
 
   return {
     update,
