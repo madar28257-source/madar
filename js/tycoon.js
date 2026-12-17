@@ -18,6 +18,7 @@ const BELT_BASE_Z = -1.2;
 const BELT_LENGTH = 5.4;
 const BELT_HALF_LEN = BELT_LENGTH / 2;
 const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
+const WORLD_ROOM_KEY = 'madar_world_room_id';
 const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
 
 function createMaterialGeometry(shape, scale = 1) {
@@ -31,6 +32,38 @@ function createMaterialGeometry(shape, scale = 1) {
   }
   geo.scale(scale, scale, scale);
   return geo;
+}
+
+// بالطو/رداء أنيق ومجسم على الجذع والكتفين بدون أسطوانة ضخمة تغطي الجسم
+function createFittedCoatGroup(colorHex = 0xffffff) {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.45,
+    metalness: 0.05,
+  });
+
+  // الصدر والجذع العلوي
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 0.28), mat);
+  torso.position.set(0, 1.08, 0);
+  torso.castShadow = true;
+
+  // الذيل السفلي القصير للبالطو
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 0.31), mat);
+  skirt.position.set(0, 0.68, 0);
+  skirt.castShadow = true;
+
+  // الكتاف والأكمام القصيرة
+  const leftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.34, 12), mat);
+  leftSleeve.position.set(-0.33, 1.04, 0);
+  leftSleeve.rotation.z = 0.14;
+
+  const rightSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.34, 12), mat);
+  rightSleeve.position.set(0.33, 1.04, 0);
+  rightSleeve.rotation.z = -0.14;
+
+  group.add(torso, skirt, leftSleeve, rightSleeve);
+  return { group, mat };
 }
 
 function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.9)', textColor = '#fef08a') {
@@ -87,9 +120,16 @@ export function createTycoonSystem({
   let ownedOutfits = [OUTFIT_SHOP_ITEMS[0].id];
   let discoveredMaterials = [];
   let rebirthCount = 0;
+  let rebirthUnlocked = false;
   let rebirthPortalActive = false;
   let rebirthTriggered = false;
   let isRestoringSave = false;
+
+  const worldRoomId = localStorage.getItem(WORLD_ROOM_KEY) || 'WORLD-1';
+  const roomChannel = typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel(`madar_room_${worldRoomId}`)
+    : null;
+  const remotePeers = new Map();
 
   const stageEl = document.getElementById('stage') || document.body;
   const promptEl = document.getElementById('tycoon-pad-prompt') || (() => {
@@ -102,8 +142,15 @@ export function createTycoonSystem({
   const moneyText = document.getElementById('tycoon-money');
   const rateText = document.getElementById('tycoon-rate');
   const partBadge = document.getElementById('tycoon-part-badge');
+  const worldLabelEl = document.getElementById('world-name-label');
+  if (worldLabelEl) worldLabelEl.textContent = worldRoomId;
 
   const leaderboard = createLeaderboard({ playerName: 'محمد' });
+
+  // مجسم بالطو أنيق على الشخصية بدلاً من الأسطوانة الكبيرة
+  const fittedCoat = createFittedCoatGroup(0xffffff);
+  fittedCoat.group.visible = false;
+  scene.add(fittedCoat.group);
 
   // لافتة الاسم الأول فوق قاعدة المصنع
   const factorySign = makeTextSprite('مصنع محمد', 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
@@ -113,6 +160,14 @@ export function createTycoonSystem({
 
   function getCurrentPart() {
     return PARTS_DATA[partIndex] || PARTS_DATA[0];
+  }
+
+  function getCompletedFloorsCount() {
+    return floorRuntime.filter((f) => f.completed).length;
+  }
+
+  function areAllFiveFloorsCompleted() {
+    return floorRuntime.length > 0 && floorRuntime.every((f) => f.completed);
   }
 
   function getRebirthBonuses() {
@@ -132,7 +187,22 @@ export function createTycoonSystem({
   function applyEquippedOutfitVisual() {
     const outfit = getOutfitById(equippedOutfitId);
     const showVisual = Boolean(coatEquipped || equippedOutfitId !== OUTFIT_SHOP_ITEMS[0].id);
-    onCoatChange?.(showVisual, outfit.colorHex);
+    fittedCoat.mat.color.setHex(outfit.colorHex);
+    fittedCoat.group.visible = showVisual;
+    onCoatChange?.(false, outfit.colorHex);
+  }
+
+  function updateRebirthButtonState() {
+    const btn = document.getElementById('open-rebirth-btn');
+    if (!btn) return;
+    rebirthUnlocked = areAllFiveFloorsCompleted() || rebirthPortalActive;
+    if (rebirthUnlocked) {
+      btn.style.opacity = '1';
+      btn.title = 'متاح الآن بعد إتمام الأدوار';
+    } else {
+      btn.style.opacity = '0.55';
+      btn.title = 'يُفتح بعد إتمام الـ 5 أدوار في المرحلة';
+    }
   }
 
   function renderCodexModal() {
@@ -251,8 +321,23 @@ export function createTycoonSystem({
     const container = document.getElementById('rebirth-summary-container');
     if (!container) return;
 
+    const doneFloors = getCompletedFloorsCount();
+    const totalFloors = floorRuntime.length || 5;
+    const canDoRebirth = areAllFiveFloorsCompleted() || rebirthPortalActive;
     const nextTierIdx = Math.min(rebirthCount, REBIRTH_TIERS.length - 1);
     const tierInfo = REBIRTH_TIERS[nextTierIdx];
+
+    if (!canDoRebirth) {
+      container.innerHTML = `
+        <div style="padding:14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.4);margin-bottom:12px;">
+          <div style="font-weight:bold;color:#fde047;margin-bottom:6px;">🔒 الـ Rebirth مقفول حالياً</div>
+          <p style="margin:0;font-size:0.84rem;color:#e2e8f0;">
+            لازم تخلص الأدوار أولاً قبل تنفيذ الـ Rebirth. المكتمل حالياً: <b>${doneFloors} / ${totalFloors}</b> أدوار.
+          </p>
+        </div>
+      `;
+      return;
+    }
 
     container.innerHTML = `
       <p style="margin-top:0;color:#e2e8f0;font-size:0.88rem;">
@@ -288,6 +373,12 @@ export function createTycoonSystem({
   });
 
   document.getElementById('open-rebirth-btn')?.addEventListener('click', () => {
+    if (!areAllFiveFloorsCompleted() && !rebirthPortalActive) {
+      const doneFloors = getCompletedFloorsCount();
+      const totalFloors = floorRuntime.length || 5;
+      onToast?.(`الـ Rebirth يتفتح بعد إنهاء الـ 5 أدوار (${doneFloors}/${totalFloors})`);
+      return;
+    }
     renderRebirthModal();
     document.getElementById('rebirth-modal')?.classList.add('open');
   });
@@ -297,6 +388,7 @@ export function createTycoonSystem({
     if (partBadge) partBadge.textContent = `P${part.partNumber}${rebirthCount > 0 ? `·R${rebirthCount}` : ''}`;
     if (moneyText) moneyText.textContent = formatMoney(money);
     if (rateText) rateText.textContent = `(+${formatMoney(incomePerSec)}/ث)`;
+    updateRebirthButtonState();
   }
 
   function updateWorldLeaderboardUI(playerStateRef = null) {
@@ -390,6 +482,13 @@ export function createTycoonSystem({
         playerPos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
       };
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      roomChannel?.postMessage({
+        type: 'sync_state',
+        roomId: worldRoomId,
+        money,
+        part: getCurrentPart().partNumber,
+        pos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
+      });
     } catch (_) {
       // تجاهل أخطاء التخزين إن وُجدت
     }
@@ -597,7 +696,6 @@ export function createTycoonSystem({
     floorSlab.receiveShadow = true;
     fGroup.add(floorSlab);
 
-    // أنبوب ربط رأسي يصل الأدوار ببعضها لإظهار التسلسل الإنتاجي
     if (floorIdx > 0) {
       const pipeMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.45, roughness: 0.35 });
       const riserPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, FLOOR_HEIGHT, 14), pipeMat);
@@ -605,7 +703,6 @@ export function createTycoonSystem({
       fGroup.add(riserPipe);
     }
 
-    // سير ناقل بتفاصيل أنظف (إطار معدني + مسار مركزي + بكرات طرفية)
     const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
     const beltGroup = new THREE.Group();
     beltGroup.position.set(beltX, 0.14, BELT_BASE_Z);
@@ -652,7 +749,7 @@ export function createTycoonSystem({
     const machineMeshes = [];
     const colliders = [];
 
-    for (const m of floorData.machines) {
+    floorData.machines.forEach((m, mIdx) => {
       const mGroup = new THREE.Group();
       const mz = BELT_BASE_Z + m.zOffset;
       mGroup.position.set(beltX, 0.14, mz);
@@ -685,9 +782,11 @@ export function createTycoonSystem({
       );
       statusLed.position.set(0, 1.35, 0);
 
+      // تناوب ارتفاع اللافتات لمنع تكدس النصوص بصرياً
+      const labelY = 1.62 + (mIdx % 2) * 0.32;
       const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.85)', '#e0f2fe');
-      mLabel.position.set(0, 1.72, 0);
-      mLabel.scale.set(2.0, 0.5, 1);
+      mLabel.position.set(0, labelY, 0);
+      mLabel.scale.set(1.85, 0.46, 1);
       mGroup.add(leftPillar, rightPillar, topHood, statusLed, mLabel);
 
       fGroup.add(mGroup);
@@ -708,7 +807,7 @@ export function createTycoonSystem({
       };
       machineMeshes.push(entry);
       colliders.push(entry.box);
-    }
+    });
 
     const lightGroup = new THREE.Group();
     lightGroup.visible = false;
@@ -792,7 +891,6 @@ export function createTycoonSystem({
     shapesGroup.add(deco1, deco2);
     fGroup.add(shapesGroup);
 
-    // الجدار يبدأ مخفياً ويُبنى بالفلوس فقط عند شراء "سور الدور"
     const wallGroup = new THREE.Group();
     wallGroup.visible = false;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
@@ -824,7 +922,7 @@ export function createTycoonSystem({
       );
       pole.position.y = 0.9;
       const robe = new THREE.Mesh(
-        new THREE.ConeGeometry(0.42, 1.15, 16),
+        new THREE.BoxGeometry(0.55, 0.85, 0.3),
         new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 })
       );
       robe.position.y = 1.15;
@@ -848,20 +946,21 @@ export function createTycoonSystem({
       fGroup.add(trophyMesh);
     }
 
+    // سلم واضح بدرجات متدرجة وممر نزول/صعود سالس
     let stairsGroup = null;
-    const stairPos = new THREE.Vector3(0, yBase, 3.4);
+    const stairPos = new THREE.Vector3(0, yBase, 3.3);
     if (floorIdx < 4) {
       stairsGroup = new THREE.Group();
-      stairsGroup.position.set(0, 0, 3.4);
+      stairsGroup.position.set(0, 0, 3.3);
       stairsGroup.visible = false;
-      const stepCount = 10;
+      const stepCount = 12;
       for (let s = 0; s < stepCount; s++) {
         const stepH = ((s + 1) / stepCount) * FLOOR_HEIGHT;
         const step = new THREE.Mesh(
-          new THREE.BoxGeometry(2.2, stepH, 0.36),
+          new THREE.BoxGeometry(2.4, stepH, 0.34),
           new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 })
         );
-        step.position.set(0, stepH / 2, -s * 0.32);
+        step.position.set(0, stepH / 2, -s * 0.34);
         step.castShadow = true;
         step.receiveShadow = true;
         stairsGroup.add(step);
@@ -1134,12 +1233,14 @@ export function createTycoonSystem({
   }
 
   function checkAllFloorsCompleted() {
-    const allDone = floorRuntime.every((f) => f.completed);
+    const allDone = areAllFiveFloorsCompleted();
     if (allDone && !rebirthPortalActive) {
+      rebirthUnlocked = true;
       rebirthPortalActive = true;
       rebirthGroup.visible = true;
+      updateRebirthButtonState();
       if (!isRestoringSave) {
-        onToast?.('اكتمل بناء كل الأدوار! ادخل البوابة في المنتصف للانتقال للـ Part التالي');
+        onToast?.('اكتمل بناء الأدوار! تم فتح الـ Rebirth — ادخل البوابة في المنتصف أو اضغط Rebirth');
       }
     }
   }
@@ -1177,11 +1278,16 @@ export function createTycoonSystem({
       activateFloor(0);
     }
 
+    updateRebirthButtonState();
     refreshHud();
     onPartChange?.(partData);
   }
 
   function triggerRebirth() {
+    if (!areAllFiveFloorsCompleted() && !rebirthPortalActive) {
+      onToast?.('لازم تخلص الـ 5 أدوار أولاً لفتح الـ Rebirth');
+      return;
+    }
     if (rebirthTriggered) return;
     rebirthTriggered = true;
 
@@ -1425,7 +1531,6 @@ export function createTycoonSystem({
     }
   }
 
-  // تصادم صلب يمنع اختراق الجدران والآلات من كل الاتجاهات
   function resolveHorizontalCollisions(pos, radius = 0.42) {
     for (const fRuntime of floorRuntime) {
       for (const c of fRuntime.colliders) {
@@ -1465,15 +1570,16 @@ export function createTycoonSystem({
     }
   }
 
-  // حساب ارتفاع الأرضية والسلم صعوداً وهبوطاً بسلاسة بين الأدوار
+  // صعود وهبوط سلس بين الأدوار عبر السلم مع السماح بالرجوع للدور الأدنى عند النزول
   function getGroundHeightAt(x, z, currentY = 0) {
     let bestY = 0;
 
     for (const fRuntime of floorRuntime) {
       const inSlabX = Math.abs(x) <= 5.5;
       const inSlabZ = Math.abs(z) <= 4.5;
-      if (inSlabX && inSlabZ) {
-        if (fRuntime.yBase === 0 || currentY >= fRuntime.yBase - 0.65) {
+      if (inSlabX && inSlabZ && fRuntime.yBase > 0) {
+        // السماح بالوقوف على الدور الأعلى فقط عندما تكون على مستواه أو صاعداً إليه
+        if (currentY >= fRuntime.yBase - 0.55) {
           bestY = Math.max(bestY, fRuntime.yBase);
         }
       }
@@ -1481,12 +1587,12 @@ export function createTycoonSystem({
       if (fRuntime.stairsReady()) {
         const sx = fRuntime.stairPos.x;
         const sz = fRuntime.stairPos.z;
-        const stepCount = 10;
-        const totalDepth = stepCount * 0.32 + 0.3;
-        if (Math.abs(x - sx) <= 1.25 && z <= sz + 0.45 && z >= sz - totalDepth) {
-          const progress = Math.max(0, Math.min(1, (sz - z) / (stepCount * 0.32)));
+        const stepCount = 12;
+        const runDepth = stepCount * 0.34;
+        if (Math.abs(x - sx) <= 1.35 && z <= sz + 0.5 && z >= sz - runDepth - 0.45) {
+          const progress = Math.max(0, Math.min(1, (sz - z) / runDepth));
           const rampY = fRuntime.yBase + progress * FLOOR_HEIGHT;
-          if (currentY + 1.85 >= rampY) {
+          if (currentY + 1.9 >= rampY) {
             bestY = Math.max(bestY, rampY);
           }
         }
@@ -1500,6 +1606,14 @@ export function createTycoonSystem({
     const safeDt = Math.min(0.05, dt || 0);
     updateDropsAndExport(safeDt);
     updateInteractions(safeDt);
+
+    const pPos = playerStateRef || getPlayerPos?.();
+    if (pPos && fittedCoat.group.visible) {
+      fittedCoat.group.position.set(pPos.x, pPos.y, pPos.z);
+      if (typeof pPos.angle === 'number') {
+        fittedCoat.group.rotation.y = pPos.angle;
+      }
+    }
 
     if (rebirthGroup.visible) {
       outerVortex.rotation.z += 1.6 * safeDt;
@@ -1519,7 +1633,7 @@ export function createTycoonSystem({
     lbUiTimer += safeDt;
     if (lbUiTimer >= 0.35) {
       lbUiTimer = 0;
-      updateWorldLeaderboardUI(playerStateRef);
+      updateWorldLeaderboardUI(pPos);
     }
   }
 
@@ -1527,6 +1641,15 @@ export function createTycoonSystem({
     money += Number(amount) || 0;
     refreshHud();
     saveProgress();
+  }
+
+  if (roomChannel) {
+    roomChannel.onmessage = (ev) => {
+      const data = ev.data;
+      if (!data || data.type !== 'sync_state' || data.roomId !== worldRoomId) return;
+      remotePeers.set(data.peerId || 'peer', data);
+      updateWorldLeaderboardUI();
+    };
   }
 
   const saved = loadSavedProgress();
