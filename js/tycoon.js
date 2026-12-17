@@ -1,5 +1,5 @@
 // ==========================================
-// 🏭 نظام التايكون الكيميائي — أدوار + ربط رأسي + تصادم صلب + سلم سلس + تصنيف 10 لاعبين
+// 🏭 نظام التايكون الكيميائي — أدوار + ربط رأسي + تصادم صلب + سلم سلس + عوالم 10 لاعبين
 // ==========================================
 
 import * as THREE from 'three';
@@ -18,8 +18,12 @@ const BELT_BASE_Z = -1.2;
 const BELT_LENGTH = 5.4;
 const BELT_HALF_LEN = BELT_LENGTH / 2;
 const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
-const WORLD_ROOM_KEY = 'madar_world_room_id';
 const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
+
+const FIREBASE_DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
+const WORLD_MAX_PLAYERS = Math.min(10, Number(WORLD_CAPACITY) || 10);
+const STALE_PLAYER_MS = 15000;
+const peerId = `p_${Math.random().toString(36).slice(2, 9)}`;
 
 function createMaterialGeometry(shape, scale = 1) {
   let geo;
@@ -34,7 +38,6 @@ function createMaterialGeometry(shape, scale = 1) {
   return geo;
 }
 
-// بالطو/رداء أنيق ومجسم على الجذع والكتفين بدون أسطوانة ضخمة تغطي الجسم
 function createFittedCoatGroup(colorHex = 0xffffff) {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({
@@ -43,17 +46,14 @@ function createFittedCoatGroup(colorHex = 0xffffff) {
     metalness: 0.05,
   });
 
-  // الصدر والجذع العلوي
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 0.28), mat);
   torso.position.set(0, 1.08, 0);
   torso.castShadow = true;
 
-  // الذيل السفلي القصير للبالطو
   const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 0.31), mat);
   skirt.position.set(0, 0.68, 0);
   skirt.castShadow = true;
 
-  // الكتاف والأكمام القصيرة
   const leftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, 0.34, 12), mat);
   leftSleeve.position.set(-0.33, 1.04, 0);
   leftSleeve.rotation.z = 0.14;
@@ -112,6 +112,7 @@ export function createTycoonSystem({
   let buyCooldown = 0;
   let coatToggleCooldown = 0;
   let saveTimer = 0;
+  let netSyncTimer = 0;
   let lbUiTimer = 0;
 
   let coatOwned = false;
@@ -125,10 +126,8 @@ export function createTycoonSystem({
   let rebirthTriggered = false;
   let isRestoringSave = false;
 
-  const worldRoomId = localStorage.getItem(WORLD_ROOM_KEY) || 'WORLD-1';
-  const roomChannel = typeof BroadcastChannel !== 'undefined'
-    ? new BroadcastChannel(`madar_room_${worldRoomId}`)
-    : null;
+  let activeWorldNumber = 1;
+  let activeWorldId = 'world_1';
   const remotePeers = new Map();
 
   const stageEl = document.getElementById('stage') || document.body;
@@ -142,21 +141,119 @@ export function createTycoonSystem({
   const moneyText = document.getElementById('tycoon-money');
   const rateText = document.getElementById('tycoon-rate');
   const partBadge = document.getElementById('tycoon-part-badge');
-  const worldLabelEl = document.getElementById('world-name-label');
-  if (worldLabelEl) worldLabelEl.textContent = worldRoomId;
 
   const leaderboard = createLeaderboard({ playerName: 'محمد' });
 
-  // مجسم بالطو أنيق على الشخصية بدلاً من الأسطوانة الكبيرة
   const fittedCoat = createFittedCoatGroup(0xffffff);
   fittedCoat.group.visible = false;
   scene.add(fittedCoat.group);
 
-  // لافتة الاسم الأول فوق قاعدة المصنع
   const factorySign = makeTextSprite('مصنع محمد', 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
   factorySign.position.set(0, 2.2, 4.7);
   factorySign.scale.set(2.6, 0.65, 1);
   scene.add(factorySign);
+
+  function updateWorldHeaderUI(playerCountInWorld) {
+    const nameEl = document.getElementById('world-name-label');
+    const countEl = document.getElementById('world-players-count');
+    const capEl = document.getElementById('lb-cap');
+    if (nameEl) nameEl.textContent = `عالم #${activeWorldNumber}`;
+    if (countEl) {
+      countEl.textContent = `${Math.min(WORLD_MAX_PLAYERS, Math.max(1, playerCountInWorld))}/${WORLD_MAX_PLAYERS}`;
+    }
+    if (capEl) capEl.textContent = `حد أقصى ${WORLD_MAX_PLAYERS}`;
+  }
+
+  async function sendWorldHeartbeat(pPos) {
+    if (!FIREBASE_DB_URL.startsWith('https://')) return;
+    const endpoint = `${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`;
+    try {
+      await fetch(endpoint, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'محمد',
+          money,
+          part: getCurrentPart().partNumber,
+          pos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : { x: 0, y: 0, z: 2.2 },
+          updatedAt: Date.now(),
+        }),
+      });
+    } catch (_) {}
+  }
+
+  async function syncWorldPlayers() {
+    if (!FIREBASE_DB_URL.startsWith('https://')) {
+      updateWorldHeaderUI(1);
+      return;
+    }
+    try {
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players.json`);
+      const playersObj = (await res.json()) || {};
+      const now = Date.now();
+
+      remotePeers.clear();
+      let activeCount = 1;
+
+      for (const [id, info] of Object.entries(playersObj)) {
+        if (!info || now - (info.updatedAt || 0) >= STALE_PLAYER_MS) continue;
+        if (id === peerId) continue;
+        if (activeCount < WORLD_MAX_PLAYERS) {
+          remotePeers.set(id, {
+            id,
+            name: info.name || 'لاعب',
+            money: Number(info.money) || 0,
+            part: Number(info.part) || 1,
+            pos: info.pos || null,
+          });
+          activeCount += 1;
+        }
+      }
+
+      updateWorldHeaderUI(activeCount);
+      updateWorldLeaderboardUI();
+    } catch (_) {}
+  }
+
+  async function allocateWorldSlot() {
+    updateWorldHeaderUI(1);
+    if (!FIREBASE_DB_URL.startsWith('https://')) return;
+
+    try {
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds.json`);
+      const worldsData = (await res.json()) || {};
+      const now = Date.now();
+
+      let chosenNum = 1;
+      for (let wNum = 1; wNum <= 50; wNum++) {
+        const wKey = `world_${wNum}`;
+        const playersObj = worldsData[wKey]?.players || {};
+        const activeCount = Object.entries(playersObj)
+          .filter(([id, p]) => id !== peerId && p && now - (p.updatedAt || 0) < STALE_PLAYER_MS)
+          .length;
+
+        if (activeCount < WORLD_MAX_PLAYERS) {
+          chosenNum = wNum;
+          break;
+        }
+      }
+
+      activeWorldNumber = chosenNum;
+      activeWorldId = `world_${chosenNum}`;
+      updateWorldHeaderUI(1);
+
+      if (chosenNum > 1) {
+        onToast?.(`العالم السابق مكتمل (10/10) — تم إدخالك إلى عالم #${chosenNum}`);
+      }
+
+      await sendWorldHeartbeat(getPlayerPos?.());
+      await syncWorldPlayers();
+    } catch (_) {
+      activeWorldNumber = 1;
+      activeWorldId = 'world_1';
+      updateWorldHeaderUI(1);
+    }
+  }
 
   function getCurrentPart() {
     return PARTS_DATA[partIndex] || PARTS_DATA[0];
@@ -397,17 +494,35 @@ export function createTycoonSystem({
     const listEl = document.getElementById('lb-players-list');
     const myPosEl = document.getElementById('lb-my-pos');
     const myMoneyEl = document.getElementById('lb-my-money');
-    const countEl = document.getElementById('world-players-count');
 
-    const rawEntries = Array.isArray(leaderboard.getEntries?.())
+    const baseEntries = Array.isArray(leaderboard.getEntries?.())
       ? leaderboard.getEntries()
       : [{ id: 'me', name: 'محمد', money, isMe: true }];
 
-    const entries = rawEntries.slice(0, WORLD_CAPACITY).sort((a, b) => (b.money || 0) - (a.money || 0));
+    const livePeers = Array.from(remotePeers.values()).map((p, idx) => ({
+      id: p.id || `peer_${idx}`,
+      name: p.name || 'لاعب',
+      part: p.part || 1,
+      money: Number(p.money) || 0,
+      isMe: false,
+    }));
 
-    if (countEl) {
-      countEl.textContent = `${entries.length}/${WORLD_CAPACITY}`;
+    const meEntry = {
+      id: 'me',
+      name: 'محمد',
+      part: getCurrentPart().partNumber,
+      money,
+      isMe: true,
+    };
+
+    const merged = [meEntry, ...livePeers];
+    for (const b of baseEntries) {
+      if (b.isMe) continue;
+      if (merged.length >= WORLD_MAX_PLAYERS) break;
+      merged.push(b);
     }
+
+    const entries = merged.slice(0, WORLD_MAX_PLAYERS).sort((a, b) => (b.money || 0) - (a.money || 0));
 
     const first = entries[0];
     if (first && firstNameEl) firstNameEl.textContent = first.name || '---';
@@ -430,7 +545,6 @@ export function createTycoonSystem({
         .join('');
     }
 
-    // رسم الخريطة المصغرة ومؤشر الاتجاه
     const mmCanvas = document.getElementById('minimap-canvas');
     const pPos = playerStateRef || getPlayerPos?.();
     if (mmCanvas && pPos) {
@@ -448,17 +562,22 @@ export function createTycoonSystem({
       const toMapX = (wx) => Math.max(8, Math.min(w - 8, cx + wx * scale));
       const toMapY = (wz) => Math.max(8, Math.min(h - 8, cy + wz * scale));
 
-      // مصنع اللاعب
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(toMapX(0) - 5, toMapY(0) - 5, 10, 10);
 
-      // دايرة محل الملابس
       ctx.fillStyle = '#f472b6';
       ctx.beginPath();
       ctx.arc(toMapX(SHOP_CIRCLE_POS.x), toMapY(SHOP_CIRCLE_POS.z), 4, 0, Math.PI * 2);
       ctx.fill();
 
-      // موقع اللاعب الحالي
+      for (const peer of remotePeers.values()) {
+        if (!peer.pos) continue;
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(toMapX(peer.pos.x), toMapY(peer.pos.z), 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       ctx.fillStyle = '#4ade80';
       ctx.beginPath();
       ctx.arc(toMapX(pPos.x), toMapY(pPos.z), 4.5, 0, Math.PI * 2);
@@ -482,16 +601,7 @@ export function createTycoonSystem({
         playerPos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
       };
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
-      roomChannel?.postMessage({
-        type: 'sync_state',
-        roomId: worldRoomId,
-        money,
-        part: getCurrentPart().partNumber,
-        pos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
-      });
-    } catch (_) {
-      // تجاهل أخطاء التخزين إن وُجدت
-    }
+    } catch (_) {}
   }
 
   function loadSavedProgress() {
@@ -545,7 +655,6 @@ export function createTycoonSystem({
     return { group, ring };
   }
 
-  // دايرة متجر الملابس داخل العالم
   const shopBoothGroup = new THREE.Group();
   shopBoothGroup.position.copy(SHOP_CIRCLE_POS);
   const shopRing = new THREE.Mesh(
@@ -702,8 +811,7 @@ export function createTycoonSystem({
       riserPipe.position.set(4.6, -FLOOR_HEIGHT / 2, -3.5);
       fGroup.add(riserPipe);
     }
-
-    const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
+const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
     const beltGroup = new THREE.Group();
     beltGroup.position.set(beltX, 0.14, BELT_BASE_Z);
     fGroup.add(beltGroup);
@@ -782,7 +890,6 @@ export function createTycoonSystem({
       );
       statusLed.position.set(0, 1.35, 0);
 
-      // تناوب ارتفاع اللافتات لمنع تكدس النصوص بصرياً
       const labelY = 1.62 + (mIdx % 2) * 0.32;
       const mLabel = makeTextSprite(`${m.name} (×${m.mult})`, 'rgba(15, 23, 42, 0.85)', '#e0f2fe');
       mLabel.position.set(0, labelY, 0);
@@ -874,7 +981,7 @@ export function createTycoonSystem({
         activeWhen: () => cratesGroup.visible,
       });
     }
-    fGroup.add(cratesGroup);
+fGroup.add(cratesGroup);
 
     const shapesGroup = new THREE.Group();
     shapesGroup.visible = false;
@@ -946,7 +1053,6 @@ export function createTycoonSystem({
       fGroup.add(trophyMesh);
     }
 
-    // سلم واضح بدرجات متدرجة وممر نزول/صعود سالس
     let stairsGroup = null;
     const stairPos = new THREE.Vector3(0, yBase, 3.3);
     if (floorIdx < 4) {
@@ -1150,8 +1256,7 @@ export function createTycoonSystem({
       coatRedPadPos,
     };
   }
-
-  function ensureRoadBuilt() {
+function ensureRoadBuilt() {
     if (roadMesh) return;
     roadMesh = new THREE.Mesh(
       new THREE.BoxGeometry(5.5, 0.1, 34),
@@ -1443,8 +1548,7 @@ export function createTycoonSystem({
       recentEarned = 0;
     }
   }
-
-  function updateInteractions(dt) {
+function updateInteractions(dt) {
     if (buyCooldown > 0) buyCooldown -= dt;
     if (coatToggleCooldown > 0) coatToggleCooldown -= dt;
 
@@ -1570,7 +1674,6 @@ export function createTycoonSystem({
     }
   }
 
-  // صعود وهبوط سلس بين الأدوار عبر السلم مع السماح بالرجوع للدور الأدنى عند النزول
   function getGroundHeightAt(x, z, currentY = 0) {
     let bestY = 0;
 
@@ -1578,7 +1681,6 @@ export function createTycoonSystem({
       const inSlabX = Math.abs(x) <= 5.5;
       const inSlabZ = Math.abs(z) <= 4.5;
       if (inSlabX && inSlabZ && fRuntime.yBase > 0) {
-        // السماح بالوقوف على الدور الأعلى فقط عندما تكون على مستواه أو صاعداً إليه
         if (currentY >= fRuntime.yBase - 0.55) {
           bestY = Math.max(bestY, fRuntime.yBase);
         }
@@ -1627,6 +1729,13 @@ export function createTycoonSystem({
       saveProgress();
     }
 
+    netSyncTimer += safeDt;
+    if (netSyncTimer >= 2.2) {
+      netSyncTimer = 0;
+      sendWorldHeartbeat(pPos);
+      syncWorldPlayers();
+    }
+
     refreshHud();
     leaderboard.update(safeDt, money, getCurrentPart().partNumber);
 
@@ -1641,15 +1750,6 @@ export function createTycoonSystem({
     money += Number(amount) || 0;
     refreshHud();
     saveProgress();
-  }
-
-  if (roomChannel) {
-    roomChannel.onmessage = (ev) => {
-      const data = ev.data;
-      if (!data || data.type !== 'sync_state' || data.roomId !== worldRoomId) return;
-      remotePeers.set(data.peerId || 'peer', data);
-      updateWorldLeaderboardUI();
-    };
   }
 
   const saved = loadSavedProgress();
@@ -1692,6 +1792,7 @@ export function createTycoonSystem({
   renderShopModal();
   renderRebirthModal();
   updateWorldLeaderboardUI();
+  allocateWorldSlot();
 
   return {
     update,
