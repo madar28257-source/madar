@@ -2,6 +2,8 @@
 // 🧪 بيانات نظام التايكون — 3 مراحل × 5 أدوار (MADAR)
 // ==========================================
 
+export const WORLD_CAPACITY = 10;
+
 export const PARTS_DATA = [
   {
     partNumber: 1,
@@ -385,7 +387,7 @@ export const PARTS_DATA = [
         trophyCost: 13125000000,
         materials: [
           { id: 'og_118', formula: 'Og-118', name: 'عنصر الأوغانيسون فائق الكثافة', baseValue: 36000000, color: 0xe879f9, shape: 'octa', scale: 1.38 },
-          { id: 'mdr_x', formula: 'MDR-Ω', name: 'بلورة مدار المطلقه' , baseValue: 65000000, color: 0xfacc15, shape: 'cylinder', scale: 1.42 },
+           { id: 'mdr_x', formula: 'MDR-Ω', name: 'بلورة مدار المطلقه', baseValue: 650000000, color: 0xfacc15, shape: 'cylinder', scale: 1.42 },
         ],
         machines: [
           { id: 'p3_m5_1', name: 'مفاعل الذروة الأول', mult: 3.2, cost: 3562500000, zOffset: -1.8, color: 0xe879f9 },
@@ -405,4 +407,51 @@ export const PARTS_DATA = [
       },
     ],
   },
+];
+
+export const CHEMICAL_CODEX_NOTES = {
+  nacl: 'مركب أيوني شائع يتكون من أيونات الصوديوم والكلور في شبكة بلورية منتظمة.',
+  cuso4: 'ملح غير عضوي يكتسب لوناً أزرق مميزاً في صورته المائية ويُستخدم في التجارب والمعايرة.',
+  na2co3: 'ملح قاعدي يُستخدم في معادلة الأحماض وتنقية المياه ومعالجة المحاليل.',
+  agno3: 'مركب أيوني حساس للضوء يُستخدم للكشف عن الهاليدات في التحليل الكيميائي.',
+  kmno4: 'عامل مؤكسد قوي بلون بنفسجي داكن يظهر تفاعلات أكسدة واختزال واضحة.',
+  cacl2: 'ملح شديد الذوبان والتميؤ يُستخدم كمجفف وفي التحكم بالرطوبة والتفاعلات.',
+  h2so4: 'حمض معدني قوي ثنائي القاعدية ومركب صناعي أساسي في التفاعلات والتكرير.',
+  tio2: 'أكسيد مستقر عالي الانعكاسية يُستخدم في الأصباغ والمواد المتقدمة.',
+  li2co3: 'مركب ليثيوم أساسي يدخل في صناعة البطاريات والمركبات عالية الكفاءة.',
+  aucl3: 'مركب ذهبي نادر يُستخدم في تطبيقات متخصصة وحفز التفاعلات الدقيقة.',
+};
+
+export const REBIRTH_TIERS = [
+  {
+    tier: 1,
+    title: 'Rebirth I — تنشيط المعمل',
+    permanentMoneyMult: 1.5,
+    permanentSpeedMult: 1.1,
+    resets: ['الرصيد الحالي في الجولة', 'الآلات والإضافات المشتراة في الجولة'],
+    keeps: ['الـ Rebirth والمكافآت الدائمة', 'المواد المكتشفة في الفهرس', 'الهدوم والملابس المشتراة'],
+  },
+  {
+    tier: 2,
+    title: 'Rebirth II — تسريع التفاعلات',
+    permanentMoneyMult: 2.5,
+    permanentSpeedMult: 1.2,
+    resets: ['الرصيد الحالي في الجولة', 'الآلات والإضافات المشتراة في الجولة'],
+    keeps: ['الـ Rebirth والمكافآت الدائمة', 'المواد المكتشفة في الفهرس', 'الهدوم والملابس المشتراة'],
+  },
+  {
+    tier: 3,
+    title: 'Rebirth III — ذروة مدار',
+    permanentMoneyMult: 4.0,
+    permanentSpeedMult: 1.35,
+    resets: ['الرصيد الحالي في الجولة', 'الآلات والإضافات المشتراة في الجولة'],
+    keeps: ['الـ Rebirth والمكافآت الدائمة', 'المواد المكتشفة في الفهرس', 'الهدوم والملابس المشتراة'],
+  },
+];
+
+export const OUTFIT_SHOP_ITEMS = [
+  { id: 'coat_lab_white', name: 'بالطو المعمل الكلاسيكي', price: 0, colorHex: 0xffffff, badge: 'أساسي' },
+  { id: 'suit_cyber_cyan', name: 'رداء الباحث السماوي', price: 2500, colorHex: 0x06b6d4, badge: 'أنيق' },
+  { id: 'suit_plasma_violet', name: 'معطف التفاعلات البنفسجي', price: 12000, colorHex: 0x8b5cf6, badge: 'متقدم' },
+  { id: 'suit_solar_gold', name: 'بدلة النخبة الذهبية', price: 65000, colorHex: 0xfacc15, badge: 'نادر' },
 ];
