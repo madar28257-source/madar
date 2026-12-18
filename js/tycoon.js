@@ -1,5 +1,6 @@
 // ==========================================
-// 🏭 نظام التايكون الكيميائي — أراضي متعددة + رؤية اللاعبين ومصانعهم + شات زي روبلكس + سلم جانبي + زجاج شفاف
+// 🏭 js/tycoon.js — النسخة الكاملة والنهائية
+// سلم عماير متعرج ببسطة دوران + باب دور أول فقط + زجاج كامل بتصادم + دواير شراء لكل الأدوار + شات + أونلاين
 // ==========================================
 
 import * as THREE from 'three';
@@ -20,10 +21,11 @@ const BELT_HALF_LEN = BELT_LENGTH / 2;
 const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
 const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
 
-// مكان السلم الجانبي الخارجي على اليمين (بره الحيطه)
-const STAIR_BASE_X = 6.9;
-const STAIR_Z_SOUTH = 3.6;
-const STAIR_Z_NORTH = -2.4;
+// أبعاد السلم الخارجي الجانبي (زي سلم العماير: قلبتين متوازيتين + بسطة دوران في النص)
+const STAIR_FLIGHT1_X = 6.5;   // القلبتين جنب بعض بفارق واضح عشان تلف وتطلع
+const STAIR_FLIGHT2_X = 8.9;
+const STAIR_Z_START = 3.4;     // بداية القلبتين (الجنوب)
+const STAIR_Z_LANDING = -1.6;  // مكان بسطة الدوران (الشمال)
 
 const FIREBASE_DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 const WORLD_MAX_PLAYERS = Math.min(10, Number(WORLD_CAPACITY) || 10);
@@ -102,10 +104,10 @@ function createRemotePlayerAvatar(nameText = 'لاعب', outfitHex = 0x38bdf8) {
   return { group, bodyMesh };
 }
 
-// مجسم مبسط لمصنع اللاعب التاني يظهر في أرضه
+// مجسم مبسط لمصنع اللاعب التاني في أرضه
 function createRemoteFactoryPreview(nameText, slotIndex) {
   const group = new THREE.Group();
-  const offsetX = (slotIndex % 2 === 0 ? 1 : -1) * 20;
+  const offsetX = (slotIndex % 2 === 0 ? 1 : -1) * 22;
   const offsetZ = Math.floor(slotIndex / 2) * 16 - 8;
   group.position.set(offsetX, 0, offsetZ);
 
@@ -115,53 +117,53 @@ function createRemoteFactoryPreview(nameText, slotIndex) {
   );
   base.position.y = -0.18;
 
-  const body = new THREE.Mesh(
+  const shell = new THREE.Mesh(
     new THREE.BoxGeometry(10.5, 3, 8.5),
     new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.26,
       roughness: 0.2,
     })
   );
-  body.position.y = 1.5;
+  shell.position.y = 1.5;
 
   const sign = makeTextSprite(`مصنع ${nameText}`, 'rgba(15, 23, 42, 0.92)', '#fde047');
   sign.position.set(0, 3.8, 0);
   sign.scale.set(2.8, 0.65, 1);
 
-  group.add(base, body, sign);
+  group.add(base, shell, sign);
   return group;
 }
 
-// واجهة شات عامة زي روبلكس مربوطة بـ Firebase
+// واجهة شات عامة زي روبلكس — موضوعة أسفل اليسار عشان ما تغطيش أسماء الآلات
 function initWorldChatUI({ getWorldId, getPlayerName }) {
   if (document.getElementById('roblox-chat-box')) return { sync: async () => {} };
 
   const style = document.createElement('style');
   style.textContent = `
     #roblox-chat-toggle {
-      position: fixed; top: 68px; left: 14px; z-index: 9999;
-      background: rgba(15, 23, 42, 0.85); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+      position: fixed; bottom: 130px; left: 14px; z-index: 9999;
+      background: rgba(15, 23, 42, 0.88); color: #fff; border: 1px solid rgba(255,255,255,0.22);
       border-radius: 10px; padding: 6px 12px; font-weight: bold; cursor: pointer; font-family: Tahoma, sans-serif;
     }
     #roblox-chat-box {
-      position: fixed; top: 108px; left: 14px; width: 250px; max-height: 220px; z-index: 9999;
+      position: fixed; bottom: 170px; left: 14px; width: 245px; max-height: 210px; z-index: 9999;
       display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px;
-      background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(6px);
+      background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px);
       border: 1px solid rgba(255,255,255,0.18); font-family: Tahoma, sans-serif; direction: rtl;
     }
     #roblox-chat-box.collapsed { display: none; }
     #roblox-chat-messages {
-      flex: 1; overflow-y: auto; max-height: 150px; display: flex; flex-direction: column; gap: 4px;
+      flex: 1; overflow-y: auto; max-height: 140px; display: flex; flex-direction: column; gap: 4px;
       font-size: 12px; color: #f8fafc;
     }
-    .rblx-msg { padding: 3px 6px; border-radius: 6px; background: rgba(30,41,59,0.55); word-break: break-word; }
+    .rblx-msg { padding: 3px 6px; border-radius: 6px; background: rgba(30,41,59,0.58); word-break: break-word; }
     .rblx-msg b { color: #7dd3fc; margin-left: 4px; }
     #roblox-chat-form { display: flex; gap: 4px; }
     #roblox-chat-input {
       flex: 1; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
-      background: rgba(15,23,42,0.85); color: #fff; font-size: 12px; outline: none;
+      background: rgba(15,23,42,0.88); color: #fff; font-size: 12px; outline: none;
     }
     #roblox-chat-send {
       padding: 5px 10px; border-radius: 8px; border: none; background: #0ea5e9;
@@ -177,6 +179,7 @@ function initWorldChatUI({ getWorldId, getPlayerName }) {
 
   const box = document.createElement('div');
   box.id = 'roblox-chat-box';
+  box.classList.add('collapsed'); // يبدأ مطوي عشان ما يزحمش الشاشة على الموبايل
   box.innerHTML = `
     <div id="roblox-chat-messages"><div class="rblx-msg">مرحباً بكم في شات العالم!</div></div>
     <form id="roblox-chat-form">
@@ -250,7 +253,6 @@ export function createTycoonSystem({
   let money = 0;
   let incomePerSec = 0;
   let buyCooldown = 0;
-  let coatToggleCooldown = 0;
   let saveTimer = 0;
   let netSyncTimer = 0;
   let lbUiTimer = 0;
@@ -261,7 +263,6 @@ export function createTycoonSystem({
   let ownedOutfits = [OUTFIT_SHOP_ITEMS[0].id];
   let discoveredMaterials = [];
   let rebirthCount = 0;
-  let rebirthUnlocked = false;
   let rebirthPortalActive = false;
   let rebirthTriggered = false;
   let isRestoringSave = false;
@@ -292,7 +293,7 @@ export function createTycoonSystem({
   const leaderboard = createLeaderboard({ playerName: 'محمد' });
 
   const factorySign = makeTextSprite('مصنع محمد', 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
-  factorySign.position.set(0, 2.2, 4.7);
+  factorySign.position.set(0, 2.2, 4.75);
   factorySign.scale.set(2.6, 0.65, 1);
   scene.add(factorySign);
 
@@ -300,7 +301,7 @@ export function createTycoonSystem({
     return OUTFIT_SHOP_ITEMS.find((item) => item.id === id) || OUTFIT_SHOP_ITEMS[0];
   }
 
-  // إزالة المكعب الضخم تماماً: نبلغ lab.js فقط بتغيير خامة/لون لبس الشخصية نفسها
+  // إزالة المكعب/الأسطوانة تماماً: إبلاغ lab.js بتغيير خامة/لون بدلة الشخصية فقط
   function applyEquippedOutfitVisual() {
     const outfit = getOutfitById(equippedOutfitId);
     const active = Boolean(coatEquipped || equippedOutfitId !== OUTFIT_SHOP_ITEMS[0].id);
@@ -343,18 +344,21 @@ export function createTycoonSystem({
         remoteAvatarMeshes.set(id, avatar);
       }
       if (peer.pos) {
-        avatar.group.position.set(
+        const target = new THREE.Vector3(
           Number(peer.pos.x) || 0,
           Number(peer.pos.y) || 0,
           Number(peer.pos.z) || 2.2
         );
+        avatar.group.position.lerp(target, 0.35);
       }
       if (peer.outfitColor) {
         avatar.bodyMesh.material.color.setHex(peer.outfitColor);
       }
 
-      if (!remoteFactoryMeshes.has(id)) {
-        const fMesh = createRemoteFactoryPreview(peer.name || 'لاعب', slotIdx);
+      let fMesh = remoteFactoryMeshes.get(id);
+      if (!fMesh) {
+        fMesh = createRemoteFactoryPreview(peer.name || 'لاعب', slotIdx);
+        fMesh.userData.slotIdx = slotIdx;
         scene.add(fMesh);
         remoteFactoryMeshes.set(id, fMesh);
       }
@@ -471,9 +475,7 @@ export function createTycoonSystem({
 
   function updateRebirthButtonState() {
     const btn = document.getElementById('open-rebirth-btn');
-    if (!btn) return;
-    rebirthUnlocked = areAllFiveFloorsCompleted() || rebirthPortalActive;
-    btn.style.opacity = rebirthUnlocked ? '1' : '0.55';
+    if (btn) btn.style.opacity = areAllFiveFloorsCompleted() || rebirthPortalActive ? '1' : '0.55';
   }
 
   function renderCodexModal() {
@@ -553,14 +555,13 @@ export function createTycoonSystem({
         } else if (money >= item.price) {
           money -= item.price;
           ownedOutfits.push(id);
-          equippedOutfitId = id;
+          equippedOutfitId = id; 
           coatOwned = true;
           coatEquipped = true;
           applyEquippedOutfitVisual();
           refreshHud();
           saveProgress();
-          renderShopModal();
-          onToast?.(`تم شراء وارتداء: ${item.name}`);
+  onToast?.(`تم شراء وارتداء: ${item.name}`);
         } else {
           showNeedMoney(item.price, item.name);
         }
@@ -620,10 +621,13 @@ export function createTycoonSystem({
       money: Number(p.money) || 0,
       isMe: false,
     }));
-const entries = [
+
+    const entries = [
       { id: 'me', name: 'محمد', part: getCurrentPart().partNumber, money, isMe: true },
       ...livePeers,
-    ].slice(0, WORLD_MAX_PLAYERS).sort((a, b) => (b.money || 0) - (a.money || 0));
+    ]
+      .slice(0, WORLD_MAX_PLAYERS)
+      .sort((a, b) => (b.money || 0) - (a.money || 0));
 
     if (entries[0] && firstNameEl) firstNameEl.textContent = entries[0].name;
     if (entries[0] && firstMoneyEl) firstMoneyEl.textContent = formatPriceText(entries[0].money);
@@ -634,7 +638,10 @@ const entries = [
 
     if (listEl) {
       listEl.innerHTML = entries
-        .map((row, idx) => `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${row.name}</span><span>${formatPriceText(row.money)}</span></div>`)
+        .map(
+          (row, idx) =>
+            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${row.name}</span><span>${formatPriceText(row.money)}</span></div>`
+        )
         .join('');
     }
 
@@ -647,12 +654,9 @@ const entries = [
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
       ctx.fillRect(0, 0, w, h);
-
-      const scale = 1.45;
-      const cx = w / 2;
-      const cy = h / 2;
-      const toMapX = (wx) => Math.max(8, Math.min(w - 8, cx + wx * scale));
-      const toMapY = (wz) => Math.max(8, Math.min(h - 8, cy + wz * scale));
+const scale = 1.45;
+      const toMapX = (wx) => Math.max(8, Math.min(w - 8, w / 2 + wx * scale));
+      const toMapY = (wz) => Math.max(8, Math.min(h - 8, h / 2 + wz * scale));
 
       ctx.fillStyle = '#38bdf8';
       ctx.fillRect(toMapX(0) - 5, toMapY(0) - 5, 10, 10);
@@ -708,28 +712,31 @@ const entries = [
     onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${formatPriceText(money)})`);
   }
 
+  let worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
   function createBuyPad(pos, colorHex = 0x4ade80, labelText = '') {
     const group = new THREE.Group();
     group.position.copy(pos);
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.58, 0.88, 32),
+      new THREE.RingGeometry(0.62, 0.94, 32),
       new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.04;
+    ring.position.y = 0.05;
     const fill = new THREE.Mesh(
-      new THREE.CircleGeometry(0.54, 32),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+      new THREE.CircleGeometry(0.58, 32),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
     );
     fill.rotation.x = -Math.PI / 2;
-    fill.position.y = 0.045;
+    fill.position.y = 0.055;
     group.add(ring, fill);
     if (labelText) {
       const sprite = makeTextSprite(labelText);
-      sprite.position.set(0, 1.35, 0);
+      sprite.position.set(0, 1.38, 0);
       group.add(sprite);
     }
-    scene.add(group);
+    worldGroup.add(group); // نضيفها داخل worldGroup عشان تتنضف وتظهر بانتظام في كل دور
     return { group, ring };
   }
 
@@ -745,7 +752,8 @@ const entries = [
   shopLabel.position.set(0, 1.65, 0);
   shopBoothGroup.add(shopRing, shopLabel);
   scene.add(shopBoothGroup);
-const rebirthGroup = new THREE.Group();
+
+  const rebirthGroup = new THREE.Group();
   rebirthGroup.position.set(0, 0, 0);
   rebirthGroup.visible = false;
   const outerVortex = new THREE.Mesh(
@@ -756,9 +764,6 @@ const rebirthGroup = new THREE.Group();
   rebirthGroup.add(outerVortex);
   scene.add(rebirthGroup);
 
-  let worldGroup = new THREE.Group();
-  scene.add(worldGroup);
-
   let floorRuntime = [];
   let activePad = null;
   let drops = [];
@@ -768,10 +773,7 @@ const rebirthGroup = new THREE.Group();
   function clearWorld() {
     for (const d of drops) scene.remove(d.mesh);
     drops = [];
-    if (activePad?.group) {
-      scene.remove(activePad.group);
-      activePad = null;
-    }
+    activePad = null;
     promptEl.style.display = 'none';
     rebirthPortalActive = false;
     rebirthTriggered = false;
@@ -788,6 +790,7 @@ const rebirthGroup = new THREE.Group();
     fGroup.position.set(0, yBase, 0);
     worldGroup.add(fGroup);
 
+    // أرضية الدور
     const floorSlab = new THREE.Mesh(
       new THREE.BoxGeometry(11, 0.36, 9),
       new THREE.MeshStandardMaterial({ color: floorIdx % 2 === 0 ? 0xe2e8f0 : 0xcbd5e1, roughness: 0.72 })
@@ -796,15 +799,14 @@ const rebirthGroup = new THREE.Group();
     floorSlab.receiveShadow = true;
     fGroup.add(floorSlab);
 
+    // السير
     const beltX = BELT_BASE_X - (floorIdx % 2 === 0 ? 0 : 1.1);
-    const beltGroup = new THREE.Group();
-    beltGroup.position.set(beltX, 0.14, BELT_BASE_Z);
     const beltBed = new THREE.Mesh(
       new THREE.BoxGeometry(1.16, 0.22, BELT_LENGTH),
       new THREE.MeshStandardMaterial({ color: 0x1e293b })
     );
-    beltGroup.add(beltBed);
-    fGroup.add(beltGroup);
+    beltBed.position.set(beltX, 0.14, BELT_BASE_Z);
+    fGroup.add(beltBed);
 
     const machineMeshes = [];
     const colliders = [];
@@ -844,17 +846,18 @@ const rebirthGroup = new THREE.Group();
       colliders.push(entry.box);
     });
 
-    // الحيطان + واجهة الزجاج الشفاف من الأمام
+    // حيطان + واجهة زجاج شفاف كاملة بتصادم حقيقي + باب دخول في الدور الأول فقط
     const wallGroup = new THREE.Group();
     wallGroup.visible = false;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0xbae6fd,
       transparent: true,
-      opacity: 0.25,
-      roughness: 0.1,
-      metalness: 0.2,
+      opacity: 0.28,
+      roughness: 0.08,
+      metalness: 0.18,
     });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(11, 2.8, 0.24), wallMat);
     backWall.position.set(0, 1.4, -4.35);
@@ -862,49 +865,100 @@ const rebirthGroup = new THREE.Group();
     leftWall.position.set(-5.35, 1.4, 0);
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.8, 8.8), wallMat);
     rightWall.position.set(5.35, 1.4, 0);
+    wallGroup.add(backWall, leftWall, rightWall);
 
-    // زجاج شفاف يغلق الواجهة الأمامية للمصنع مع بقاء مدخل جانبي على اليمين للسلالم
-    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.8, 0.14), glassMat);
-    frontGlass.position.set(-1.2, 1.4, 4.35);
-
-    wallGroup.add(backWall, leftWall, rightWall, frontGlass);
-    fGroup.add(wallGroup);
-
+    // تصادم الحيطان الخلفية والجانبية
     colliders.push(
       { minX: -5.52, maxX: 5.52, minZ: -4.52, maxZ: -4.18, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible },
       { minX: -5.52, maxX: -5.18, minZ: -4.45, maxZ: 4.45, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible },
-      { minX: -5.35, maxX: 2.9, minZ: 4.2, maxZ: 4.5, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible }
+      { minX: 5.18, maxX: 5.52, minZ: -4.45, maxZ: 3.1, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible }
     );
 
-    // سلم جانبي خارجي متعرج على اليمين (بره الحيطه) لكل دور
+    if (floorIdx === 0) {
+      // الدور الأول: زجاج شفاف يمين ويسار + باب دخول في المنتصف
+      const frontGlassLeft = new THREE.Mesh(new THREE.BoxGeometry(4.3, 2.8, 0.14), glassMat);
+      frontGlassLeft.position.set(-3.2, 1.4, 4.35);
+      const frontGlassRight = new THREE.Mesh(new THREE.BoxGeometry(4.3, 2.8, 0.14), glassMat);
+      frontGlassRight.position.set(3.2, 1.4, 4.35);
+
+      const doorTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.5, 0.2), frameMat);
+      doorTop.position.set(0, 2.55, 4.35);
+      const doorLeftPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.4, 0.22), frameMat);
+      doorLeftPost.position.set(-1.05, 1.2, 4.35);
+      const doorRightPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.4, 0.22), frameMat);
+      doorRightPost.position.set(1.05, 1.2, 4.35);
+
+      wallGroup.add(frontGlassLeft, frontGlassRight, doorTop, doorLeftPost, doorRightPost);
+// تصادم الزجاج الأمامي مع ترك فتحة الباب في المنتصف (-1.05 إلى +1.05) مفتوحة للدخول
+      colliders.push(
+        { minX: -5.45, maxX: -1.05, minZ: 4.18, maxZ: 4.52, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible },
+        { minX: 1.05, maxX: 5.45, minZ: 4.18, maxZ: 4.52, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible }
+      );
+    } else {
+      // الأدوار العليا: واجهة زجاج شفاف كاملة بتصادم كامل (ممنوع الاختراق)
+      const fullFrontGlass = new THREE.Mesh(new THREE.BoxGeometry(10.8, 2.8, 0.14), glassMat);
+      fullFrontGlass.position.set(0, 1.4, 4.35);
+      wallGroup.add(fullFrontGlass);
+
+      colliders.push({
+        minX: -5.45,
+        maxX: 5.45,
+        minZ: 4.18,
+        maxZ: 4.52,
+        yMin: yBase,
+        yMax: yBase + 2.8,
+        activeWhen: () => wallGroup.visible,
+      });
+    }
+
+    fGroup.add(wallGroup);
+
+    // سلم خارجي حقيقي زي سلم العماير (قلبتين متوازيتين + بسطة دوران في النص)
     let stairsGroup = null;
-    const isEvenFloor = floorIdx % 2 === 0; // زوجي: من الجنوب للشمال | فردي: من الشمال للجنوب
     if (floorIdx < 4) {
       stairsGroup = new THREE.Group();
       stairsGroup.visible = false;
-      const stepCount = 12;
-      const startZ = isEvenFloor ? STAIR_Z_SOUTH : STAIR_Z_NORTH;
-      const endZ = isEvenFloor ? STAIR_Z_NORTH : STAIR_Z_SOUTH;
-      for (let s = 0; s < stepCount; s++) {
-        const t = (s + 0.5) / stepCount;
-        const stepH = ((s + 1) / stepCount) * FLOOR_HEIGHT;
-        const sz = startZ + (endZ - startZ) * t;
-        const step = new THREE.Mesh(
-          new THREE.BoxGeometry(2.2, 0.25, 0.52),
-          new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 })
-        );
-step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
+      const stepMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 });
+      const landingMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 });
+      const halfH = FLOOR_HEIGHT / 2;
+      const stepsPerFlight = 7;
+
+      // القلبه الأولى (flight1): تطلع من الجنوب للشمال لنصف ارتفاع الدور
+      for (let s = 0; s < stepsPerFlight; s++) {
+        const t = (s + 0.5) / stepsPerFlight;
+        const h = ((s + 1) / stepsPerFlight) * halfH;
+        const sz = STAIR_Z_START + (STAIR_Z_LANDING - STAIR_Z_START) * t;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.24, 0.7), stepMat);
+        step.position.set(STAIR_FLIGHT1_X, h - 0.12, sz);
         step.castShadow = true;
         step.receiveShadow = true;
         stairsGroup.add(step);
       }
-      // بسطة (landing) علوية تصل الدور بالسلم
-      const landing = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 0.28, 2.0),
-        new THREE.MeshStandardMaterial({ color: 0x475569 })
-      );
-      landing.position.set(STAIR_BASE_X - 0.6, FLOOR_HEIGHT - 0.14, endZ);
-      stairsGroup.add(landing);
+
+      // بسطة الدوران (landing) في الشمال: توصل القلبتين ببعض عشان تلف وتطلع
+      const midLanding = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.28, 2.0), landingMat);
+      midLanding.position.set((STAIR_FLIGHT1_X + STAIR_FLIGHT2_X) / 2, halfH - 0.14, STAIR_Z_LANDING - 0.8);
+      midLanding.castShadow = true;
+      midLanding.receiveShadow = true;
+      stairsGroup.add(midLanding);
+
+      // القلبه التانية (flight2): ترجع من الشمال للجنوب لنهاية الدور (الدور الأعلى)
+      for (let s = 0; s < stepsPerFlight; s++) {
+        const t = (s + 0.5) / stepsPerFlight;
+        const h = halfH + ((s + 1) / stepsPerFlight) * halfH;
+        const sz = STAIR_Z_LANDING + (STAIR_Z_START - STAIR_Z_LANDING) * t;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.24, 0.7), stepMat);
+        step.position.set(STAIR_FLIGHT2_X, h - 0.12, sz);
+        step.castShadow = true;
+        step.receiveShadow = true;
+        stairsGroup.add(step);
+      }
+
+      // بسطة علوية (bridge) تدخّلك من نهاية القلبه التانية إلى الدور الأعلى
+      const topBridge = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.28, 1.8), landingMat);
+      topBridge.position.set((STAIR_FLIGHT2_X + 5.2) / 2, FLOOR_HEIGHT - 0.14, STAIR_Z_START + 0.6);
+      stairsGroup.add(topBridge);
+
       fGroup.add(stairsGroup);
     }
 
@@ -932,28 +986,30 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
     }
 
     steps.push({
-      label: 'سور الدور + واجهة الزجاج الشفاف',
+      label: floorIdx === 0 ? 'سور الدور الأول + الباب + الزجاج' : 'سور الدور + واجهة الزجاج الشفاف',
       cost: floorData.extras.wallCost,
-      padText: `سور وزجاج شفاف — ${formatPriceText(floorData.extras.wallCost)}`,
+      padText: floorIdx === 0
+        ? `سور + باب + زجاج — ${formatPriceText(floorData.extras.wallCost)}`
+        : `سور وزجاج شفاف — ${formatPriceText(floorData.extras.wallCost)}`,
       pos: new THREE.Vector3(-1.5, yBase, 1.6),
       color: 0x38bdf8,
       onBuy: () => {
         wallGroup.visible = true;
-        if (!isRestoringSave) onToast?.('تم بناء السور والواجهة الزجاجية الشفافة!');
+        if (!isRestoringSave) onToast?.(floorIdx === 0 ? 'تم بناء السور والباب والواجهة الزجاجية!' : 'تم بناء السور والواجهة الزجاجية الكاملة!');
       },
     });
 
     if (stairsGroup && floorData.extras.nextFloorCost > 0) {
       steps.push({
-        label: `سلم الدور ${floorIdx + 2} (الجانبي)`,
+        label: `سلم الدور ${floorIdx + 2} (خارجي متعرج)`,
         cost: floorData.extras.nextFloorCost,
         padText: `سلم الدور ${floorIdx + 2} — ${formatPriceText(floorData.extras.nextFloorCost)}`,
-        pos: new THREE.Vector3(4.6, yBase, isEvenFloor ? STAIR_Z_SOUTH - 0.8 : STAIR_Z_NORTH + 0.8),
+        pos: new THREE.Vector3(4.2, yBase, 2.5),
         color: 0x16a34a,
         onBuy: () => {
           stairsGroup.visible = true;
           activateFloor(floorIdx + 1);
-          if (!isRestoringSave) onToast?.(`تم بناء السلم الجانبي للدور ${floorIdx + 2}!`);
+          if (!isRestoringSave) onToast?.(`تم بناء السلم الخارجي للدور ${floorIdx + 2}!`);
         },
       });
     }
@@ -967,19 +1023,23 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
       steps,
       stepIndex: 0,
       completed: false,
-      isEvenFloor,
       stairsReady: () => Boolean(stairsGroup?.visible),
     };
   }
 
   function setNextPadForFloor(fRuntime) {
     if (activePad?.group) {
-      scene.remove(activePad.group);
+      worldGroup.remove(activePad.group);
       activePad = null;
     }
     if (fRuntime.stepIndex >= fRuntime.steps.length) {
       fRuntime.completed = true;
-      checkAllFloorsCompleted();
+      const nextFloor = floorRuntime.find((f) => !f.completed);
+      if (nextFloor) {
+        setNextPadForFloor(nextFloor);
+      } else {
+        checkAllFloorsCompleted();
+      }
       return;
     }
     const currentStep = fRuntime.steps[fRuntime.stepIndex];
@@ -988,12 +1048,13 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
 
   function activateFloor(idx) {
     const fRuntime = floorRuntime[idx];
-    if (fRuntime && !activePad && !fRuntime.completed) setNextPadForFloor(fRuntime);
+    if (fRuntime && !activePad && !fRuntime.completed) {
+      setNextPadForFloor(fRuntime);
+    }
   }
 
   function checkAllFloorsCompleted() {
     if (areAllFiveFloorsCompleted() && !rebirthPortalActive) {
-      rebirthUnlocked = true;
       rebirthPortalActive = true;
       rebirthGroup.visible = true;
       updateRebirthButtonState();
@@ -1021,14 +1082,15 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
       isRestoringSave = false;
     }
     const nextUnfinished = floorRuntime.findIndex((f) => !f.completed);
-    activateFloor(nextUnfinished >= 0 ? nextUnfinished : 0);
+    if (nextUnfinished >= 0) {
+      setNextPadForFloor(floorRuntime[nextUnfinished]);
+    }
     refreshHud();
     onPartChange?.(partData);
   }
 
   function triggerRebirth() {
-    if (!areAllFiveFloorsCompleted() && !rebirthPortalActive) return;
-    if (rebirthTriggered) return;
+    if ((!areAllFiveFloorsCompleted() && !rebirthPortalActive) || rebirthTriggered) return;
     rebirthTriggered = true;
     if (partIndex < PARTS_DATA.length - 1) {
       rebirthCount = Math.min(REBIRTH_TIERS.length, rebirthCount + 1);
@@ -1092,7 +1154,6 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
 
   function updateInteractions(dt) {
     if (buyCooldown > 0) buyCooldown -= dt;
-    if (coatToggleCooldown > 0) coatToggleCooldown -= dt;
     const pPos = getPlayerPos?.();
     if (!pPos) return;
 
@@ -1117,8 +1178,8 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
       const dx = pPos.x - step.pos.x;
       const dz = pPos.z - step.pos.z;
       const dy = Math.abs(pPos.y - step.pos.y);
-      if (dy < 1.8 && dx * dx + dz * dz < 2.2 * 2.2) nearPrompt = step.padText;
-      if (dy < 1.8 && dx * dx + dz * dz < 1.15 * 1.15) {
+      if (dy < 1.8 && dx * dx + dz * dz < 2.3 * 2.3) nearPrompt = step.padText;
+      if (dy < 1.8 && dx * dx + dz * dz < 1.2 * 1.2) {
         if (money >= step.cost) {
           money -= step.cost;
           fRuntime.stepIndex += 1;
@@ -1129,11 +1190,10 @@ step.position.set(STAIR_BASE_X, stepH - 0.125, sz);
         } else {
           showNeedMoney(step.cost, step.label);
         }
-break;
+        break;
       }
     }
-
-    promptEl.textContent = nearPrompt;
+promptEl.textContent = nearPrompt;
     promptEl.style.display = nearPrompt ? 'block' : 'none';
   }
 
@@ -1154,18 +1214,41 @@ break;
     }
   }
 
+  // حساب الارتفاع لأرضيات المصنع + قلبتين السلم + بسطة الدوران في النص
   function getGroundHeightAt(x, z, currentY = 0) {
     let bestY = 0;
     for (const fRuntime of floorRuntime) {
       if (Math.abs(x) <= 5.5 && Math.abs(z) <= 4.5 && fRuntime.yBase > 0 && currentY >= fRuntime.yBase - 0.55) {
         bestY = Math.max(bestY, fRuntime.yBase);
       }
-      if (fRuntime.stairsReady() && Math.abs(x - STAIR_BASE_X) <= 1.6 && z >= STAIR_Z_NORTH - 0.8 && z <= STAIR_Z_SOUTH + 0.8) {
-        const startZ = fRuntime.isEvenFloor ? STAIR_Z_SOUTH : STAIR_Z_NORTH;
-        const endZ = fRuntime.isEvenFloor ? STAIR_Z_NORTH : STAIR_Z_SOUTH;
-        const progress = Math.max(0, Math.min(1, (z - startZ) / (endZ - startZ)));
-        const rampY = fRuntime.yBase + progress * FLOOR_HEIGHT;
+
+      if (!fRuntime.stairsReady()) continue;
+      const halfH = FLOOR_HEIGHT / 2;
+
+      // القلبه الأولى (flight1): جنوب → شمال
+      if (Math.abs(x - STAIR_FLIGHT1_X) <= 1.1 && z >= STAIR_Z_LANDING - 0.3 && z <= STAIR_Z_START + 0.4) {
+        const p = Math.max(0, Math.min(1, (STAIR_Z_START - z) / (STAIR_Z_START - STAIR_Z_LANDING)));
+        const rampY = fRuntime.yBase + p * halfH;
         if (currentY + 1.9 >= rampY) bestY = Math.max(bestY, rampY);
+      }
+
+      // بسطة الدوران (landing) في الشمال
+      if (x >= STAIR_FLIGHT1_X - 1.2 && x <= STAIR_FLIGHT2_X + 1.2 && z >= STAIR_Z_LANDING - 1.9 && z <= STAIR_Z_LANDING + 0.3) {
+        const landY = fRuntime.yBase + halfH;
+        if (currentY + 1.9 >= landY) bestY = Math.max(bestY, landY);
+      }
+
+      // القلبه التانية (flight2): شمال → جنوب
+      if (Math.abs(x - STAIR_FLIGHT2_X) <= 1.1 && z >= STAIR_Z_LANDING - 0.3 && z <= STAIR_Z_START + 0.4) {
+        const p = Math.max(0, Math.min(1, (z - STAIR_Z_LANDING) / (STAIR_Z_START - STAIR_Z_LANDING)));
+        const rampY = fRuntime.yBase + halfH + p * halfH;
+        if (currentY + 1.9 >= rampY) bestY = Math.max(bestY, rampY);
+      }
+
+      // البسطة العلوية اللي تدخّلك الدور الأعلى
+      if (x >= 5.0 && x <= STAIR_FLIGHT2_X + 1.2 && z >= STAIR_Z_START - 0.4 && z <= STAIR_Z_START + 1.6) {
+        const topY = fRuntime.yBase + FLOOR_HEIGHT;
+        if (currentY + 1.9 >= topY) bestY = Math.max(bestY, topY);
       }
     }
     return bestY;
