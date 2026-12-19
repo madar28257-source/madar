@@ -13,6 +13,18 @@ import { createTycoonSystem } from './tycoon.js';
 
 const $ = (id) => document.getElementById(id);
 
+// اسم الطالب الحقيقي من حساب المنصة (Firebase Auth). لو التحميل فشل بيفضل الاسم الافتراضي
+let playerDisplayName = 'طالب';
+import('../firebase.js')
+  .then(({ auth }) => {
+    const apply = (user) => {
+      playerDisplayName = String(user?.displayName || 'طالب').trim().slice(0, 24) || 'طالب';
+    };
+    apply(auth.currentUser);
+    auth.onAuthStateChanged(apply);
+  })
+  .catch(() => {});
+
 const WORLD_BOUNDS = {
   minX: -75,
   maxX: 75,
@@ -204,6 +216,7 @@ function start3D() {
     onPartChange: (partData) => {
       toast(`المرحلة الحالية: ${partData.name}`);
     },
+    getPlayerName: () => playerDisplayName,
   });
 
   const dracoLoader = new DRACOLoader();
@@ -312,6 +325,11 @@ function start3D() {
   window.addEventListener('pointerup', releasePointer);
   window.addEventListener('pointercancel', releasePointer);
   window.addEventListener('beforeunload', () => tycoon.saveProgress?.());
+  // على الموبايل beforeunload مش مضمون، فبنحفظ كمان لما الصفحة تتخفي
+  window.addEventListener('pagehide', () => tycoon.saveProgress?.());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) tycoon.saveProgress?.();
+  });
 
   function resize() {
     const w = stage.clientWidth || window.innerWidth || 800;
@@ -408,6 +426,8 @@ try {
   start3D();
 } catch (e) {
   console.error(e);
+  const nogl = $('nogl');
+  if (nogl) nogl.hidden = false;
   hideLoader();
 }
 setTimeout(hideLoader, 4000);
