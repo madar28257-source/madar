@@ -19,6 +19,12 @@ const BELT_BASE_Z = -1.2;
 const BELT_LENGTH = 5.4;
 const BELT_HALF_LEN = BELT_LENGTH / 2;
 const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
+// layout 3 = الدور فيه: 6 آلات + (إضاءة/رفوف/طاولة تجارب) + السور + [شارع/زرع/عربية في الدور الرابع] + [الدرع في الخامس] + السلم
+// layout 2 = 6 آلات + السور + السلم، و layout 1 = النسخة الأولى (فيها بالطو وشاحنة وكأس)
+const SAVE_LAYOUT_VERSION = 3;
+const OLD_LAYOUT_FLOOR_LENGTHS = [11, 11, 12, 14, 11]; // layout 1
+const LAYOUT2_FLOOR_LENGTHS = [8, 8, 8, 8, 7];
+const LAYOUT3_FLOOR_LENGTHS = [11, 11, 11, 14, 11];
 const SHOP_CIRCLE_POS = new THREE.Vector3(-8.5, 0, 2.5);
 
 // أبعاد السلم الخارجي الجانبي (زي سلم العماير: قلبتين متوازيتين + بسطة دوران في النص)
@@ -30,13 +36,377 @@ const STAIR_Z_LANDING = -1.6;  // مكان بسطة الدوران (الشمال
 const FIREBASE_DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 const WORLD_MAX_PLAYERS = Math.min(10, Number(WORLD_CAPACITY) || 10);
 const STALE_PLAYER_MS = 20000;
-const peerId = `p_${Math.random().toString(36).slice(2, 9)}`;
+const PURGE_STALE_MS = 120000; // اللاعب اللي مفيش منه نبضة دقيقتين بيتمسح من الداتابيز
+const PEER_ID_KEY = 'madar_tycoon_peer_v1';
+function getStablePeerId() {
+  // نفس الـ id في كل فتحة للمتصفح، فمتتكوّنش عقدة جديدة في الداتابيز مع كل Refresh
+  try {
+    let id = localStorage.getItem(PEER_ID_KEY);
+    if (!id || !/^p_[a-z0-9]{8}$/.test(id)) {
+      id = `p_${(Math.random().toString(36).slice(2) + '00000000').slice(0, 8)}`;
+      localStorage.setItem(PEER_ID_KEY, id);
+    }
+    return id;
+  } catch (_) {
+    return `p_${(Math.random().toString(36).slice(2) + '00000000').slice(0, 8)}`;
+  }
+}
+const peerId = getStablePeerId();
 
 function formatPriceText(amount) {
   const num = Number(amount) || 0;
   if (num <= 0) return 'مجاني (0$)';
   const raw = formatMoney(num);
   return raw.endsWith('$') ? `${raw.slice(0, -1)}$` : raw;
+}
+
+// أي نص جاي من لاعب تاني (اسم/شات) لازم يعدّي من هنا قبل ما يدخل innerHTML
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// مجسم ومادة واحدة لكل شكل/لون بدل ما نعمل واحد جديد لكل قطعة على الحزام (كان بيسرّب ذاكرة الـ GPU)
+const dropGeometryCache = new Map();
+const dropMaterialCache = new Map();
+function getDropGeometry(shape, scale = 1) {
+  const key = `${shape}|${scale}`;
+  let geo = dropGeometryCache.get(key);
+  if (!geo) {
+    geo = createMaterialGeometry(shape, scale);
+    dropGeometryCache.set(key, geo);
+  }
+  return geo;
+}
+function getDropMaterial(color) {
+  let mat = dropMaterialCache.get(color);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color });
+    dropMaterialCache.set(color, mat);
+  }
+  return mat;
+}
+
+// تحويل تقدّم الأدوار من أي إصدار قديم للترتيب الحالي (layout 3)
+function migrateSavedFloorSteps(saved) {
+  const steps = Array.isArray(saved.floorSteps) ? saved.floorSteps : [];
+  const at = (i) => Math.max(0, Number(steps[i]) || 0);
+  // حفظ النسخة اللي قبل رقم الإصدار كان فيه ownedOutfits؛ حفظ النسخة الأولى مكانش فيه
+  const isLayout2 = saved.layout === 2 || (saved.layout == null && Array.isArray(saved.ownedOutfits));
+  if (isLayout2) {
+    return LAYOUT3_FLOOR_LENGTHS.map((newLen, i) => {
+      const idx = at(i);
+      if (idx >= LAYOUT2_FLOOR_LENGTHS[i]) return newLen; // الدور كان خالص
+      return idx <= 6 ? idx : 10; // السور اتبنى: نعتبر الأثاث اتبنى كمان
+    });
+  }
+  return LAYOUT3_FLOOR_LENGTHS.map((newLen, i) => {
+    const idx = at(i);
+    if (idx >= OLD_LAYOUT_FLOOR_LENGTHS[i]) return newLen;
+    return i === 2 ? Math.min(idx, 10) : idx; // الدور التالت: خطوة البالطو اتشالت (الزي بقى من المتجر)
+  });
+}
+
+// ============ أثاث المعمل وبناء الأدوار (شكل بس، من غير أي تأثير على الدخل) ============
+const FLOOR_PALETTES = [
+  [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b],
+  [0xa855f7, 0x06b6d4, 0xf43f5e, 0x84cc16],
+  [0x14b8a6, 0xf97316, 0x6366f1, 0xeab308],
+  [0xec4899, 0x0ea5e9, 0x10b981, 0xf59e0b],
+  [0x8b5cf6, 0xf43f5e, 0x22d3ee, 0xfacc15],
+];
+
+function plainMat(color, extra = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.55, ...extra });
+}
+
+function addBox(group, w, h, d, x, y, z, mat) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  group.add(m);
+  return m;
+}
+
+function addCyl(group, rt, rb, h, x, y, z, mat, seg = 12) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
+  m.position.set(x, y, z);
+  group.add(m);
+  return m;
+}
+
+// عواميد إنارة + ألواح إضاءة تحت سقف الدور
+function createLabLights(accent, hasCeiling) {
+  const group = new THREE.Group();
+  const poleMat = plainMat(0x334155, { metalness: 0.35, roughness: 0.45 });
+  const glowMat = plainMat(0xfff7d6, { emissive: 0xfde68a, emissiveIntensity: 1.1, roughness: 0.3 });
+  const shadeMat = plainMat(accent, { roughness: 0.4, side: THREE.DoubleSide });
+  const spots = hasCeiling ? [[-0.9, -3.6], [-2.4, 3.6]] : [[-0.9, -3.6], [-2.4, 3.6], [-4.6, 0.7]];
+  const boxes = [];
+  for (const [x, z] of spots) {
+    addCyl(group, 0.04, 0.05, 1.9, x, 0.95, z, poleMat, 8);
+    addCyl(group, 0.2, 0.24, 0.05, x, 0.025, z, poleMat, 12);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), glowMat);
+    head.position.set(x, 2.05, z);
+    group.add(head);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.22, 14, 1, true), shadeMat);
+    shade.position.set(x, 2.2, z);
+    group.add(shade);
+    boxes.push({ minX: x - 0.25, maxX: x + 0.25, minZ: z - 0.25, maxZ: z + 0.25, h: 2.3 });
+  }
+  if (hasCeiling) {
+    for (const [x, z] of [[-3.4, -2.0], [-3.4, 1.4], [0.2, 3.0]]) addBox(group, 1.5, 0.06, 0.5, x, 2.58, z, glowMat);
+  }
+  return { group, boxes };
+}
+
+// رفوف إزايز كيماويات على الحيطة الشمال + صناديق مكدّسة
+function createLabShelves(accent, palette) {
+  const group = new THREE.Group();
+  const frameMat = plainMat(0x475569, { metalness: 0.3 });
+  const boardMat = plainMat(0xe2e8f0);
+  const trimMat = plainMat(accent, { roughness: 0.4 });
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  const total = 2 * 3 * 6;
+  const bodies = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.065, 0.065, 1, 10), plainMat(0xffffff, { roughness: 0.25 }), total);
+  const caps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 8), plainMat(0x1e293b), total);
+  bodies.frustumCulled = false;
+  caps.frustumCulled = false;
+  let n = 0;
+  for (let u = 0; u < 2; u++) {
+    const zc = -3.1 + u * 2.1;
+    addBox(group, 0.04, 2.0, 1.9, -5.13, 1.0, zc, frameMat);
+    addBox(group, 0.52, 0.05, 1.96, -4.89, 2.0, zc, trimMat);
+    for (const y of [0.05, 0.62, 1.2, 1.78]) addBox(group, 0.5, 0.04, 1.9, -4.9, y, zc, boardMat);
+    for (const y of [0.07, 0.64, 1.22]) {
+      for (let i = 0; i < 6; i++) {
+        const h = [0.28, 0.36, 0.22, 0.32, 0.26, 0.36][(i + u) % 6];
+        dummy.position.set(-4.92 + (i % 2) * 0.1, y + h / 2 + 0.02, zc - 0.78 + i * 0.31);
+        dummy.scale.set(1, h, 1);
+        dummy.updateMatrix();
+        bodies.setMatrixAt(n, dummy.matrix);
+        bodies.setColorAt(n, color.setHex(palette[(n + u) % palette.length]));
+        dummy.position.y = y + h + 0.05;
+        dummy.scale.set(1, 0.06, 1);
+        dummy.updateMatrix();
+        caps.setMatrixAt(n, dummy.matrix);
+        n += 1;
+      }
+    }
+  }
+  bodies.instanceMatrix.needsUpdate = true;
+  caps.instanceMatrix.needsUpdate = true;
+  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+  group.add(bodies, caps);
+
+  addBox(group, 0.75, 0.75, 0.75, -3.3, 0.375, -3.65, plainMat(0xd97706, { roughness: 0.65 }));
+  addBox(group, 0.75, 0.75, 0.75, -2.5, 0.375, -3.65, plainMat(0x2563eb, { roughness: 0.65 }));
+  addBox(group, 0.7, 0.7, 0.7, -2.9, 1.1, -3.65, plainMat(0x059669, { roughness: 0.65 }));
+  return {
+    group,
+    boxes: [
+      { minX: -5.2, maxX: -4.6, minZ: -4.1, maxZ: -0.1, h: 2.0 },
+      { minX: -3.75, maxX: -2.1, minZ: -4.05, maxZ: -3.3, h: 1.5 },
+    ],
+  };
+}
+
+// طاولة تجارب: دوارق وكاسات وموقد بنزن وميكروسكوب
+function createLabBench(accent, palette) {
+  const group = new THREE.Group();
+  const bx = -3.5;
+  const glass = (c) => plainMat(c, { transparent: true, opacity: 0.62, roughness: 0.1 });
+  addBox(group, 0.85, 0.86, 2.7, bx, 0.43, 1.0, plainMat(0x475569, { roughness: 0.6 }));
+  addBox(group, 0.95, 0.06, 2.8, bx, 0.89, 1.0, plainMat(0xf1f5f9, { roughness: 0.35 }));
+  addBox(group, 0.02, 0.5, 2.5, bx + 0.43, 0.45, 1.0, plainMat(accent, { roughness: 0.4 }));
+  const topY = 0.92;
+  for (const [z, c] of [[0.1, palette[0]], [0.5, palette[1]]]) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 14), glass(c));
+    cone.position.set(bx, topY + 0.11, z);
+    group.add(cone);
+    addCyl(group, 0.03, 0.03, 0.1, bx, topY + 0.27, z, glass(c), 8);
+  }
+  for (const [z, c] of [[0.95, palette[2]], [1.3, palette[3]]]) {
+    addCyl(group, 0.075, 0.075, 0.2, bx - 0.12, topY + 0.1, z, plainMat(0xe0f2fe, { transparent: true, opacity: 0.35, roughness: 0.1 }), 12);
+    addCyl(group, 0.065, 0.065, 0.1, bx - 0.12, topY + 0.06, z, glass(c), 12);
+  }
+  addCyl(group, 0.08, 0.1, 0.04, bx, topY + 0.02, 1.75, plainMat(0x1e293b), 10);
+  addCyl(group, 0.025, 0.025, 0.22, bx, topY + 0.15, 1.75, plainMat(0x94a3b8, { metalness: 0.6 }), 8);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.14, 8), plainMat(0xfb923c, { emissive: 0xf97316, emissiveIntensity: 1.2 }));
+  flame.position.set(bx, topY + 0.33, 1.75);
+  group.add(flame);
+  addBox(group, 0.2, 0.03, 0.24, bx, topY + 0.015, 2.15, plainMat(0x0f172a));
+  addCyl(group, 0.02, 0.02, 0.3, bx, topY + 0.18, 2.2, plainMat(0x0f172a), 8);
+  const tube = addCyl(group, 0.032, 0.032, 0.24, bx, topY + 0.34, 2.12, plainMat(0x64748b, { metalness: 0.5 }), 10);
+  tube.rotation.x = -0.45;
+  let t = 0;
+  return {
+    group,
+    boxes: [{ minX: -3.98, maxX: -3.02, minZ: -0.4, maxZ: 2.4, h: 1.05 }],
+    animate(dt) {
+      t += dt;
+      flame.scale.set(1, 1 + Math.sin(t * 14) * 0.18, 1);
+    },
+  };
+}
+
+// نموذج ذرة بيلف على قاعدة
+function createAtomModel(accent) {
+  const group = new THREE.Group();
+  const px = -4.45;
+  const pz = 2.95;
+  addCyl(group, 0.3, 0.36, 0.1, px, 0.05, pz, plainMat(0x334155), 18);
+  addCyl(group, 0.18, 0.22, 0.75, px, 0.47, pz, plainMat(0x64748b, { metalness: 0.3 }), 14);
+  addCyl(group, 0.28, 0.28, 0.05, px, 0.87, pz, plainMat(accent, { roughness: 0.35 }), 18);
+  const atom = new THREE.Group();
+  atom.position.set(px, 1.5, pz);
+  group.add(atom);
+  atom.add(new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 14), plainMat(accent, { emissive: accent, emissiveIntensity: 0.6, roughness: 0.3 })));
+  const spinners = [];
+  for (let i = 0; i < 3; i++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.y = (i * Math.PI) / 3;
+    pivot.rotation.x = Math.PI / 2.6;
+    atom.add(pivot);
+    pivot.add(new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.012, 6, 36), plainMat(0xe2e8f0, { emissive: 0x93c5fd, emissiveIntensity: 0.4 })));
+    const spin = new THREE.Group();
+    spin.rotation.z = i * 2.1;
+    pivot.add(spin);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), plainMat(0xfde047, { emissive: 0xfacc15, emissiveIntensity: 0.9 }));
+    e.position.set(0.4, 0, 0);
+    spin.add(e);
+    spinners.push(spin);
+  }
+  return {
+    group,
+    boxes: [{ minX: px - 0.38, maxX: px + 0.38, minZ: pz - 0.38, maxZ: pz + 0.38, h: 1.0 }],
+    animate(dt) {
+      atom.rotation.y += dt * 0.7;
+      spinners.forEach((s, i) => {
+        s.rotation.z += dt * (2.2 + i * 0.5);
+      });
+    },
+  };
+}
+
+// درع القمة (كأس دهبي بيلف) في الدور الأخير
+function createTrophyModel() {
+  const group = new THREE.Group();
+  const gold = { metalness: 0.85, roughness: 0.22, emissive: 0x7a5b00, emissiveIntensity: 0.3 };
+  const px = -0.2;
+  const pz = -1.3;
+  addBox(group, 0.95, 0.55, 0.95, px, 0.275, pz, plainMat(0x1e293b, { roughness: 0.4 }));
+  const cup = new THREE.Group();
+  cup.position.set(px, 0.55, pz);
+  group.add(cup);
+  addCyl(cup, 0.24, 0.3, 0.08, 0, 0.04, 0, plainMat(0xfacc15, gold), 18);
+  addCyl(cup, 0.05, 0.08, 0.4, 0, 0.28, 0, plainMat(0xfacc15, gold), 12);
+  const bowl = new THREE.Mesh(
+    new THREE.SphereGeometry(0.34, 22, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+    plainMat(0xfacc15, { ...gold, side: THREE.DoubleSide })
+  );
+  bowl.position.set(0, 0.84, 0);
+  cup.add(bowl);
+  for (const s of [-1, 1]) {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 8, 16, Math.PI), plainMat(0xfacc15, gold));
+    handle.position.set(s * 0.34, 0.68, 0);
+    handle.rotation.z = s > 0 ? -Math.PI / 2 : Math.PI / 2;
+    cup.add(handle);
+  }
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), plainMat(0xfde68a, { emissive: 0xfacc15, emissiveIntensity: 0.8 }));
+  star.position.set(0, 1.4, 0);
+  cup.add(star);
+  return {
+    group,
+    boxes: [{ minX: px - 0.55, maxX: px + 0.55, minZ: pz - 0.55, maxZ: pz + 0.55, h: 1.3 }],
+    animate(dt) {
+      cup.rotation.y += dt * 0.9;
+      star.rotation.y -= dt * 2;
+    },
+  };
+}
+
+// شارع التصدير ورا المصنع
+function createRoadGroup() {
+  const group = new THREE.Group();
+  const road = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.1, 42), plainMat(0x334155, { roughness: 0.85 }));
+  road.position.set(0, 0.03, -27);
+  road.receiveShadow = true;
+  group.add(road);
+  const lineMat = plainMat(0xfde047, { roughness: 0.6 });
+  for (let z = -8; z > -47; z -= 3.2) addBox(group, 0.16, 0.02, 1.6, 0, 0.09, z, lineMat);
+  const edgeMat = plainMat(0xf8fafc, { roughness: 0.6 });
+  addBox(group, 0.12, 0.02, 42, -2.55, 0.09, -27, edgeMat);
+  addBox(group, 0.12, 0.02, 42, 2.55, 0.09, -27, edgeMat);
+  return group;
+}
+
+// شجر وشجيرات وأعمدة إنارة على جنبين الشارع
+function createGreeneryGroup() {
+  const group = new THREE.Group();
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.28, 1.4, 8);
+  const pineGeo = new THREE.ConeGeometry(1.15, 2.4, 9);
+  const roundGeo = new THREE.IcosahedronGeometry(1.1, 1);
+  const trunkMat = plainMat(0x78350f, { roughness: 0.85 });
+  const pineMat = plainMat(0x15803d, { roughness: 0.75 });
+  const roundMat = plainMat(0x22c55e, { roughness: 0.75 });
+  let i = 0;
+  for (let z = -10; z > -46; z -= 6.5) {
+    for (const sx of [-1, 1]) {
+      const x = sx * (5.8 + (i % 2) * 1.0);
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.set(x, 0.7, z);
+      const crown = new THREE.Mesh(i % 2 ? roundGeo : pineGeo, i % 2 ? roundMat : pineMat);
+      crown.position.set(x, i % 2 ? 2.3 : 2.5, z);
+      group.add(trunk, crown);
+      i += 1;
+    }
+  }
+  const bushGeo = new THREE.SphereGeometry(0.5, 10, 8);
+  const bushMat = plainMat(0x16a34a, { roughness: 0.8 });
+  for (let z = -13; z > -46; z -= 6.5) {
+    for (const sx of [-1, 1]) {
+      const bush = new THREE.Mesh(bushGeo, bushMat);
+      bush.position.set(sx * 4.4, 0.4, z);
+      bush.scale.set(1.2, 0.8, 1.2);
+      group.add(bush);
+    }
+  }
+  const poleMat = plainMat(0x334155, { metalness: 0.3 });
+  const lampMat = plainMat(0xfff7d6, { emissive: 0xfde68a, emissiveIntensity: 1.0 });
+  for (let z = -14; z > -46; z -= 12) {
+    for (const sx of [-1, 1]) {
+      addCyl(group, 0.05, 0.07, 3.0, sx * 3.4, 1.5, z, poleMat, 8);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), lampMat);
+      lamp.position.set(sx * 3.4, 3.1, z);
+      group.add(lamp);
+    }
+  }
+  return group;
+}
+
+// عربية التصدير (شكل بس، بتروح وتيجي على الشارع)
+function createTruckGroup() {
+  const group = new THREE.Group();
+  addBox(group, 2.1, 1.5, 3.8, 0, 1.15, 0.5, plainMat(0xf8fafc, { roughness: 0.4 }));
+  addBox(group, 1.9, 1.15, 1.25, 0, 0.98, -2.15, plainMat(0x0284c7, { roughness: 0.35 }));
+  addBox(group, 1.5, 0.5, 0.06, 0, 1.2, -2.78, plainMat(0xbae6fd, { transparent: true, opacity: 0.7 }));
+  addBox(group, 2.2, 0.18, 4.6, 0, 0.32, 0, plainMat(0x1e293b));
+  addBox(group, 0.04, 0.6, 1.6, 1.07, 1.2, 0.5, plainMat(0x0ea5e9));
+  addBox(group, 0.04, 0.6, 1.6, -1.07, 1.2, 0.5, plainMat(0x0ea5e9));
+  const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 14);
+  const wheelMat = plainMat(0x0f172a);
+  for (const [x, z] of [[-1.05, -2.0], [1.05, -2.0], [-1.05, 1.3], [1.05, 1.3], [-1.05, 2.1], [1.05, 2.1]]) {
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.rotation.z = Math.PI / 2;
+    w.position.set(x, 0.38, z);
+    group.add(w);
+  }
+  return group;
 }
 
 function createMaterialGeometry(shape, scale = 1) {
@@ -80,28 +450,35 @@ function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.92)', textColor = '#
 }
 
 // مجسم لاعب تاني (بدون مكعبات ضخمة)
-function createRemotePlayerAvatar(nameText = 'لاعب', outfitHex = 0x38bdf8) {
+function createRemotePlayerAvatar(nameText = 'لاعب', outfitHex = 0x38bdf8, customBody = null) {
   const group = new THREE.Group();
-  const bodyMesh = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.26, 0.72, 6, 12),
-    new THREE.MeshStandardMaterial({ color: outfitHex, roughness: 0.45 })
-  );
-  bodyMesh.position.y = 0.85;
-  bodyMesh.castShadow = true;
+  let bodyMesh = null;
 
-  const headMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.23, 14, 14),
-    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 })
-  );
-  headMesh.position.y = 1.54;
-  headMesh.castShadow = true;
+  if (customBody && customBody.object) {
+    // نسخة من موديل الشخصية الحقيقي بدل الكبسولة
+    group.add(customBody.object);
+  } else {
+    bodyMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.26, 0.72, 6, 12),
+      new THREE.MeshStandardMaterial({ color: outfitHex, roughness: 0.45 })
+    );
+    bodyMesh.position.y = 0.85;
+    bodyMesh.castShadow = true;
+
+    const headMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.23, 14, 14),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 })
+    );
+    headMesh.position.y = 1.54;
+    headMesh.castShadow = true;
+    group.add(bodyMesh, headMesh);
+  }
 
   const tag = makeTextSprite(nameText, 'rgba(15, 23, 42, 0.88)', '#bae6fd');
   tag.position.set(0, 2.08, 0);
   tag.scale.set(1.75, 0.4, 1);
-
-  group.add(bodyMesh, headMesh, tag);
-  return { group, bodyMesh };
+  group.add(tag);
+  return { group, bodyMesh, customBody: customBody && customBody.object ? customBody : null };
 }
 
 // مجسم مبسط لمصنع اللاعب التاني في أرضه
@@ -137,7 +514,7 @@ function createRemoteFactoryPreview(nameText, slotIndex) {
 }
 
 // واجهة شات عامة زي روبلكس — موضوعة أسفل اليسار عشان ما تغطيش أسماء الآلات
-function initWorldChatUI({ getWorldId, getPlayerName }) {
+function initWorldChatUI({ getWorldId, getPlayerName, onNet }) {
   if (document.getElementById('roblox-chat-box')) return { sync: async () => {} };
 
   const style = document.createElement('style');
@@ -148,14 +525,14 @@ function initWorldChatUI({ getWorldId, getPlayerName }) {
       border-radius: 10px; padding: 6px 12px; font-weight: bold; cursor: pointer; font-family: Tahoma, sans-serif;
     }
     #roblox-chat-box {
-      position: fixed; bottom: 170px; left: 14px; width: 245px; max-height: 210px; z-index: 9999;
+      position: fixed; bottom: 170px; left: 14px; width: 245px; box-sizing: border-box; max-height: min(226px, calc(100vh - 240px)); z-index: 9999;
       display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px;
       background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(6px);
       border: 1px solid rgba(255,255,255,0.18); font-family: Tahoma, sans-serif; direction: rtl;
     }
     #roblox-chat-box.collapsed { display: none; }
     #roblox-chat-messages {
-      flex: 1; overflow-y: auto; max-height: 140px; display: flex; flex-direction: column; gap: 4px;
+      flex: 1; overflow-y: auto; min-height: 0; max-height: min(140px, calc(100vh - 300px)); display: flex; flex-direction: column; gap: 4px;
       font-size: 12px; color: #f8fafc;
     }
     .rblx-msg { padding: 3px 6px; border-radius: 6px; background: rgba(30,41,59,0.58); word-break: break-word; }
@@ -196,7 +573,7 @@ function initWorldChatUI({ getWorldId, getPlayerName }) {
   const msgList = box.querySelector('#roblox-chat-messages');
   const form = box.querySelector('#roblox-chat-form');
   const input = box.querySelector('#roblox-chat-input');
-  let lastCount = 0;
+  let lastSig = '';
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -205,34 +582,44 @@ function initWorldChatUI({ getWorldId, getPlayerName }) {
     input.value = '';
     const worldId = getWorldId();
     try {
-      await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json`, {
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sender: getPlayerName(),
           text,
-          ts: Date.now(),
+          ts: { '.sv': 'timestamp' }, // وقت السيرفر
         }),
       });
+      onNet?.('chat-write', res.ok, res.status);
       await sync();
-    } catch (_) {}
+    } catch (_) {
+      onNet?.('chat-write', false, 0);
+    }
   });
 
   async function sync() {
     const worldId = getWorldId();
     try {
-      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json`);
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json?orderBy=%22%24key%22&limitToLast=25`);
+      if (!res.ok) {
+        onNet?.('chat-read', false, res.status);
+        return;
+      }
+      onNet?.('chat-read', true, res.status);
       const data = await res.json();
       if (!data) return;
-      const items = Object.values(data)
-        .filter((m) => m && m.text)
-        .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+      // مفاتيح Firebase مترتبة زمنيًا، فبنرتّب بيها (ومنعتمدش على ساعة الجهاز)
+      const entries = Object.entries(data)
+        .filter(([, m]) => m && m.text)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .slice(-25);
 
-      if (items.length === lastCount && msgList.children.length > 1) return;
-      lastCount = items.length;
-      msgList.innerHTML = items
-        .map((m) => `<div class="rblx-msg"><b>${m.sender}:</b> ${m.text}</div>`)
+      const sig = entries.length ? `${entries.length}|${entries[entries.length - 1][0]}` : '0';
+      if (sig === lastSig && msgList.children.length > 1) return;
+      lastSig = sig;
+      msgList.innerHTML = entries
+        .map(([, m]) => `<div class="rblx-msg"><b>${escapeHtml(String(m.sender || 'لاعب').slice(0, 24))}:</b> ${escapeHtml(String(m.text).slice(0, 160))}</div>`)
         .join('');
       msgList.scrollTop = msgList.scrollHeight;
     } catch (_) {}
@@ -248,6 +635,8 @@ export function createTycoonSystem({
   onToast,
   onCoatChange,
   onPartChange,
+  getPlayerName,
+  createAvatarBody,
 }) {
   let partIndex = 0;
   let money = 0;
@@ -273,9 +662,46 @@ export function createTycoonSystem({
   const remoteAvatarMeshes = new Map();
   const remoteFactoryMeshes = new Map();
 
+  function safePlayerName() {
+    let n = '';
+    try {
+      n = String(getPlayerName?.() ?? '');
+    } catch (_) {}
+    n = n.replace(/\s+/g, ' ').trim().slice(0, 24);
+    return n || 'لاعب';
+  }
+
+  // ===== حالة الاتصال: أي رفض أو فشل بيظهر للاعب بدل ما يفضل ساكت =====
+  const netBad = new Set();
+  const netToastAt = {};
+  let heartbeatsOk = 0;
+  let knownPeerIds = null; // أول مزامنة بتتسجّل بس، بعدها بنبلّغ بالدخول والخروج
+  const knownPeerNames = new Map();
+
+  function markNet(kind, ok, status = 0) {
+    if (ok) {
+      netBad.delete(kind);
+      return;
+    }
+    netBad.add(kind);
+    const now = Date.now();
+    if (now - (netToastAt[kind] || 0) < 60000) return;
+    netToastAt[kind] = now;
+    const labels = {
+      'players-write': 'الداتابيز رفضت تسجّل مكانك في العالم',
+      'players-read': 'مش قادر أقرأ اللاعبين اللي في العالم',
+      'self-missing': 'مكانك مش بيتسجّل في العالم',
+      'chat-write': 'رسالة الشات ماتبعتتش',
+      'chat-read': 'مش قادر أقرأ رسايل الشات',
+    };
+    console.warn('[madar-online]', kind, status);
+    onToast?.(`⚠️ ${labels[kind] || 'مشكلة في الاتصال'}${status ? ` (${status})` : ''}`);
+  }
+
   const chatUI = initWorldChatUI({
     getWorldId: () => activeWorldId,
-    getPlayerName: () => 'محمد',
+    getPlayerName: safePlayerName,
+    onNet: markNet,
   });
 
   const stageEl = document.getElementById('stage') || document.body;
@@ -290,12 +716,26 @@ export function createTycoonSystem({
   const rateText = document.getElementById('tycoon-rate');
   const partBadge = document.getElementById('tycoon-part-badge');
 
-  const leaderboard = createLeaderboard({ playerName: 'محمد' });
+  const leaderboard = createLeaderboard({ playerName: safePlayerName() });
 
-  const factorySign = makeTextSprite('مصنع محمد', 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
+  let factorySignName = safePlayerName();
+  let factorySign = makeTextSprite(`مصنع ${factorySignName}`, 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
   factorySign.position.set(0, 2.2, 4.75);
   factorySign.scale.set(2.6, 0.65, 1);
   scene.add(factorySign);
+
+  function refreshFactorySign() {
+    const name = safePlayerName();
+    if (name === factorySignName) return;
+    factorySignName = name;
+    scene.remove(factorySign);
+    factorySign.material.map?.dispose?.();
+    factorySign.material.dispose?.();
+    factorySign = makeTextSprite(`مصنع ${name}`, 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
+    factorySign.position.set(0, 2.2, 4.75);
+    factorySign.scale.set(2.6, 0.65, 1);
+    scene.add(factorySign);
+  }
 
   function getOutfitById(id) {
     return OUTFIT_SHOP_ITEMS.find((item) => item.id === id) || OUTFIT_SHOP_ITEMS[0];
@@ -314,9 +754,17 @@ export function createTycoonSystem({
     const capEl = document.getElementById('lb-cap');
     if (nameEl) nameEl.textContent = `عالم #${activeWorldNumber}`;
     if (countEl) {
-      countEl.textContent = `${Math.min(WORLD_MAX_PLAYERS, Math.max(1, playerCountInWorld))}/${WORLD_MAX_PLAYERS}`;
+      countEl.textContent = `${netBad.size ? '⚠️ ' : ''}${Math.min(WORLD_MAX_PLAYERS, Math.max(1, playerCountInWorld))}/${WORLD_MAX_PLAYERS}`;
     }
     if (capEl) capEl.textContent = `حد أقصى ${WORLD_MAX_PLAYERS}`;
+  }
+
+  function safeCreateAvatarBody(peer) {
+    try {
+      return createAvatarBody ? createAvatarBody({ coat: peer.coat, outfitColor: peer.outfitColor }) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function syncRemoteAvatarsAndFactories() {
@@ -338,8 +786,21 @@ export function createTycoonSystem({
     let slotIdx = 1;
     for (const [id, peer] of remotePeers.entries()) {
       let avatar = remoteAvatarMeshes.get(id);
+      if (avatar && !avatar.customBody && createAvatarBody) {
+        // الموديل كان لسه بيتحمّل لما اللاعب ظهر: نبدّل الكبسولة بالشخصية الحقيقية
+        const body = safeCreateAvatarBody(peer);
+        if (body) {
+          scene.remove(avatar.group);
+          const upgraded = createRemotePlayerAvatar(peer.name || 'لاعب', peer.outfitColor || 0x38bdf8, body);
+          upgraded.group.position.copy(avatar.group.position);
+          upgraded.target = avatar.target;
+          avatar = upgraded;
+          scene.add(avatar.group);
+          remoteAvatarMeshes.set(id, avatar);
+        }
+      }
       if (!avatar) {
-        avatar = createRemotePlayerAvatar(peer.name || 'لاعب', peer.outfitColor || 0x38bdf8);
+        avatar = createRemotePlayerAvatar(peer.name || 'لاعب', peer.outfitColor || 0x38bdf8, safeCreateAvatarBody(peer));
         scene.add(avatar.group);
         remoteAvatarMeshes.set(id, avatar);
       }
@@ -349,11 +810,12 @@ export function createTycoonSystem({
           Number(peer.pos.y) || 0,
           Number(peer.pos.z) || 2.2
         );
-        avatar.group.position.lerp(target, 0.35);
+        if (!avatar.target) avatar.group.position.copy(target);
+        avatar.target = target;
       }
-      if (peer.outfitColor) {
-        avatar.bodyMesh.material.color.setHex(peer.outfitColor);
-      }
+      if (avatar.customBody) avatar.customBody.setOutfit?.(peer.coat, peer.outfitColor);
+      else if (peer.outfitColor && avatar.bodyMesh) avatar.bodyMesh.material.color.setHex(peer.outfitColor);
+      avatar.targetAngle = peer.angle;
 
       let fMesh = remoteFactoryMeshes.get(id);
       if (!fMesh) {
@@ -371,19 +833,25 @@ export function createTycoonSystem({
     const outfit = getOutfitById(equippedOutfitId);
     const endpoint = `${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`;
     try {
-      await fetch(endpoint, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: 'محمد',
+          name: safePlayerName(),
           money,
           part: getCurrentPart().partNumber,
           outfitColor: outfit.colorHex,
+          coat: Boolean(coatEquipped),
+          angle: Math.round((Number(pPos?.angle) || 0) * 100) / 100,
           pos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : { x: 0, y: 0, z: 2.2 },
-          updatedAt: Date.now(),
+          updatedAt: { '.sv': 'timestamp' }, // وقت السيرفر مش وقت الجهاز، عشان فرق الساعة بين الأجهزة مايخفيش اللاعبين
         }),
       });
-    } catch (_) {}
+      if (res.ok) heartbeatsOk += 1;
+      markNet('players-write', res.ok, res.status);
+    } catch (_) {
+      markNet('players-write', false, 0);
+    }
   }
 
   async function syncWorldPlayers() {
@@ -393,48 +861,87 @@ export function createTycoonSystem({
     }
     try {
       const res = await fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players.json`);
+      if (!res.ok) {
+        markNet('players-read', false, res.status);
+        updateWorldHeaderUI(1);
+        return;
+      }
+      markNet('players-read', true, res.status);
       const playersObj = (await res.json()) || {};
-      const now = Date.now();
+
+      // كل الأوقات في الداتابيز وقت السيرفر، فبنقارن بآخر نبضة ليا أنا (مش بساعة الجهاز)
+      const myTs = Number(playersObj[peerId]?.updatedAt) || 0;
+      const nowRef = myTs || Date.now();
+      markNet('self-missing', Boolean(myTs) || heartbeatsOk < 2, 0);
 
       remotePeers.clear();
       let activeCount = 1;
 
+      let purged = 0;
       for (const [id, info] of Object.entries(playersObj)) {
-        if (!info || now - (info.updatedAt || 0) >= STALE_PLAYER_MS) continue;
+        const age = nowRef - (Number(info?.updatedAt) || 0);
+        if (id !== peerId && age >= PURGE_STALE_MS && purged < 3) {
+          purged += 1; // تنضيف اللاعبين القدام من الداتابيز
+          fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${id}.json`, { method: 'DELETE' }).catch(() => {});
+          continue;
+        }
+        if (!info || age >= STALE_PLAYER_MS) continue;
         if (id === peerId) continue;
         if (activeCount < WORLD_MAX_PLAYERS) {
           remotePeers.set(id, {
             id,
-            name: info.name || 'لاعب',
+            name: String(info.name || 'لاعب').slice(0, 24),
             money: Number(info.money) || 0,
             part: Number(info.part) || 1,
             outfitColor: Number(info.outfitColor) || 0x38bdf8,
+            coat: Boolean(info.coat),
+            angle: Number(info.angle) || 0,
             pos: info.pos || null,
           });
           activeCount += 1;
         }
       }
 
+      // إشعار لما حد يدخل أو يخرج من العالم (بعد أول مزامنة)
+      const ids = new Set(remotePeers.keys());
+      if (knownPeerIds) {
+        for (const id of ids) {
+          if (!knownPeerIds.has(id)) onToast?.(`انضم ${remotePeers.get(id).name} للعالم 👋`);
+        }
+        for (const id of knownPeerIds) {
+          if (!ids.has(id)) onToast?.(`${knownPeerNames.get(id) || 'لاعب'} غادر العالم`);
+        }
+      }
+      knownPeerIds = ids;
+      knownPeerNames.clear();
+      for (const [id, p] of remotePeers.entries()) knownPeerNames.set(id, p.name);
+
       syncRemoteAvatarsAndFactories();
       updateWorldHeaderUI(activeCount);
       updateWorldLeaderboardUI();
-    } catch (_) {}
+    } catch (_) {
+      markNet('players-read', false, 0);
+    }
   }
 
   async function allocateWorldSlot() {
     updateWorldHeaderUI(1);
     if (!FIREBASE_DB_URL.startsWith('https://')) return;
     try {
-      const res = await fetch(`${FIREBASE_DB_URL}/worlds.json`);
-      const worldsData = (await res.json()) || {};
-      const now = Date.now();
-
       let chosenNum = 1;
       for (let wNum = 1; wNum <= 50; wNum++) {
-        const wKey = `world_${wNum}`;
-        const playersObj = worldsData[wKey]?.players || {};
+        // بنسأل عن لاعبين العالم ده بس (مش الداتابيز كلها)
+        const res = await fetch(`${FIREBASE_DB_URL}/worlds/world_${wNum}/players.json`);
+        if (!res.ok) {
+          markNet('players-read', false, res.status);
+          break;
+        }
+        const playersObj = (await res.json()) || {};
+        // الأوقات وقت السيرفر: بنقارن بأحدث نبضة في العالم ده مش بساعة جهازي
+        const stamps = Object.values(playersObj).map((p) => Number(p?.updatedAt) || 0);
+        const ref = stamps.length ? Math.max(...stamps) : 0;
         const activeCount = Object.entries(playersObj)
-          .filter(([id, p]) => id !== peerId && p && now - (p.updatedAt || 0) < STALE_PLAYER_MS)
+          .filter(([id, p]) => id !== peerId && p && ref - (Number(p.updatedAt) || 0) < STALE_PLAYER_MS)
           .length;
 
         if (activeCount < WORLD_MAX_PLAYERS) {
@@ -448,7 +955,9 @@ export function createTycoonSystem({
       await sendWorldHeartbeat(getPlayerPos?.());
       await syncWorldPlayers();
       await chatUI.sync();
-    } catch (_) {}
+    } catch (_) {
+      markNet('players-read', false, 0);
+    }
   }
 
   function getCurrentPart() {
@@ -623,7 +1132,7 @@ export function createTycoonSystem({
     }));
 
     const entries = [
-      { id: 'me', name: 'محمد', part: getCurrentPart().partNumber, money, isMe: true },
+      { id: 'me', name: safePlayerName(), part: getCurrentPart().partNumber, money, isMe: true },
       ...livePeers,
     ]
       .slice(0, WORLD_MAX_PLAYERS)
@@ -640,7 +1149,7 @@ export function createTycoonSystem({
       listEl.innerHTML = entries
         .map(
           (row, idx) =>
-            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${row.name}</span><span>${formatPriceText(row.money)}</span></div>`
+            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${escapeHtml(row.name)}</span><span>${formatPriceText(row.money)}</span></div>`
         )
         .join('');
     }
@@ -682,6 +1191,7 @@ const scale = 1.45;
       localStorage.setItem(
         SAVE_STORAGE_KEY,
         JSON.stringify({
+          layout: SAVE_LAYOUT_VERSION,
           partIndex,
           money,
           rebirthCount,
@@ -700,7 +1210,13 @@ const scale = 1.45;
   function loadSavedProgress() {
     try {
       const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data && data.layout !== SAVE_LAYOUT_VERSION) {
+        data.floorSteps = migrateSavedFloorSteps(data);
+        data.layout = SAVE_LAYOUT_VERSION;
+      }
+      return data;
     } catch (_) {
       return null;
     }
@@ -769,6 +1285,10 @@ const scale = 1.45;
   let drops = [];
   let spawnTimer = 0;
   let shopModalAutoOpened = false;
+  let buildAnimators = [];
+  let roadGroup = null;
+  let greeneryGroup = null;
+  let truckRuntime = null;
 
   function clearWorld() {
     for (const d of drops) scene.remove(d.mesh);
@@ -782,6 +1302,66 @@ const scale = 1.45;
     worldGroup = new THREE.Group();
     scene.add(worldGroup);
     floorRuntime = [];
+    buildAnimators = [];
+    roadGroup = null;
+    greeneryGroup = null;
+    truckRuntime = null;
+  }
+
+  function ensureRoad() {
+    if (roadGroup) return;
+    roadGroup = createRoadGroup();
+    worldGroup.add(roadGroup);
+  }
+
+  function ensureGreenery() {
+    if (greeneryGroup) return;
+    greeneryGroup = createGreeneryGroup();
+    worldGroup.add(greeneryGroup);
+  }
+
+  function ensureTruck() {
+    if (truckRuntime) return;
+    ensureRoad();
+    const g = createTruckGroup();
+    g.position.set(0, 0.1, -9);
+    worldGroup.add(g);
+    truckRuntime = { group: g, phase: 'wait', t: 0 };
+  }
+
+  function updateTruck(dt) {
+    const tr = truckRuntime;
+    if (!tr) return;
+    const g = tr.group;
+    if (tr.phase === 'out') {
+      g.position.z -= 6.5 * dt;
+      if (g.position.z <= -40) {
+        g.position.z = -40;
+        tr.phase = 'turn1';
+        tr.t = 0;
+      }
+    } else if (tr.phase === 'turn1') {
+      tr.t += dt;
+      g.rotation.y = Math.PI * Math.min(1, tr.t / 1.2);
+      if (tr.t >= 1.2) tr.phase = 'back';
+    } else if (tr.phase === 'back') {
+      g.position.z += 7 * dt;
+      if (g.position.z >= -9) {
+        g.position.z = -9;
+        tr.phase = 'turn2';
+        tr.t = 0;
+      }
+    } else if (tr.phase === 'turn2') {
+      tr.t += dt;
+      g.rotation.y = Math.PI * (1 - Math.min(1, tr.t / 1.2));
+      if (tr.t >= 1.2) {
+        tr.phase = 'wait';
+        tr.t = 0;
+      }
+    } else {
+      tr.t += dt;
+      if (tr.t >= 3) tr.phase = 'out';
+    }
   }
 
   function buildFloorStructure(floorData, floorIdx) {
@@ -863,15 +1443,29 @@ const scale = 1.45;
     backWall.position.set(0, 1.4, -4.35);
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.8, 8.8), wallMat);
     leftWall.position.set(-5.35, 1.4, 0);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.8, 8.8), wallMat);
-    rightWall.position.set(5.35, 1.4, 0);
+    // السور الأيمن بيقف عند z=2.25، والمدخل اللي جاي من السلم (2.25 → 4.18) مفتوح بإطار باب
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.8, 6.65), wallMat);
+    rightWall.position.set(5.35, 1.4, -1.075);
     wallGroup.add(backWall, leftWall, rightWall);
+
+    const sidePostN = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.5, 0.2), frameMat);
+    sidePostN.position.set(5.35, 1.25, 2.25);
+    const sidePostS = new THREE.Mesh(new THREE.BoxGeometry(0.26, 2.5, 0.2), frameMat);
+    sidePostS.position.set(5.35, 1.25, 4.2);
+    const sideLintel = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.4, 2.15), frameMat);
+    sideLintel.position.set(5.35, 2.6, 3.225);
+    const sideMat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.03, 1.8),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.5, roughness: 0.6 })
+    );
+    sideMat.position.set(4.9, 0.016, 3.2);
+    wallGroup.add(sidePostN, sidePostS, sideLintel, sideMat);
 
     // تصادم الحيطان الخلفية والجانبية
     colliders.push(
       { minX: -5.52, maxX: 5.52, minZ: -4.52, maxZ: -4.18, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible },
       { minX: -5.52, maxX: -5.18, minZ: -4.45, maxZ: 4.45, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible },
-      { minX: 5.18, maxX: 5.52, minZ: -4.45, maxZ: 3.1, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible }
+      { minX: 5.18, maxX: 5.52, minZ: -4.45, maxZ: 2.25, yMin: yBase, yMax: yBase + 2.8, activeWhen: () => wallGroup.visible }
     );
 
     if (floorIdx === 0) {
@@ -955,11 +1549,37 @@ const scale = 1.45;
       }
 
       // بسطة علوية (bridge) تدخّلك من نهاية القلبه التانية إلى الدور الأعلى
-      const topBridge = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.28, 1.8), landingMat);
-      topBridge.position.set((STAIR_FLIGHT2_X + 5.2) / 2, FLOOR_HEIGHT - 0.14, STAIR_Z_START + 0.6);
+      const topBridge = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.28, 1.9), landingMat);
+      topBridge.position.set((STAIR_FLIGHT2_X + 5.2) / 2, FLOOR_HEIGHT - 0.14, 3.2);
       stairsGroup.add(topBridge);
 
       fGroup.add(stairsGroup);
+    }
+
+    // ===== أثاث المعمل: بيملّي نص الدور اللي كان فاضي، وبيتبني بالفلوس =====
+    const accent = floorData.machines[0]?.color ?? 0x38bdf8;
+    const palette = FLOOR_PALETTES[floorIdx % FLOOR_PALETTES.length];
+    const lights = createLabLights(accent, floorIdx < 4);
+    const shelves = createLabShelves(accent, palette);
+    const bench = createLabBench(accent, palette);
+    const atom = createAtomModel(accent);
+    const trophy = floorData.hasTrophy ? createTrophyModel() : null;
+    for (const b of [lights, shelves, bench, atom, trophy]) {
+      if (!b) continue;
+      b.group.visible = false;
+      fGroup.add(b.group);
+      for (const box of b.boxes) {
+        colliders.push({
+          minX: box.minX,
+          maxX: box.maxX,
+          minZ: box.minZ,
+          maxZ: box.maxZ,
+          yMin: yBase,
+          yMax: yBase + box.h,
+          activeWhen: () => b.group.visible,
+        });
+      }
+      if (b.animate) buildAnimators.push({ group: b.group, tick: b.animate });
     }
 
     const steps = [];
@@ -986,6 +1606,41 @@ const scale = 1.45;
     }
 
     steps.push({
+      label: 'إضاءة المعمل',
+      cost: floorData.extras.lightCost,
+      padText: `إضاءة المعمل — ${formatPriceText(floorData.extras.lightCost)}`,
+      pos: new THREE.Vector3(-1.5, yBase, -2.6),
+      color: 0xfde047,
+      onBuy: () => {
+        lights.group.visible = true;
+        if (!isRestoringSave) onToast?.('تم تركيب إضاءة المعمل!');
+      },
+    });
+    steps.push({
+      label: 'رفوف ومخزن المواد',
+      cost: floorData.extras.cratesCost,
+      padText: `رفوف ومخزن المواد — ${formatPriceText(floorData.extras.cratesCost)}`,
+      pos: new THREE.Vector3(-1.5, yBase, -1.4),
+      color: 0xd97706,
+      onBuy: () => {
+        shelves.group.visible = true;
+        if (!isRestoringSave) onToast?.('تم تركيب رفوف الكيماويات ومخزن المواد!');
+      },
+    });
+    steps.push({
+      label: 'طاولة التجارب ونموذج الذرة',
+      cost: floorData.extras.shapesCost,
+      padText: `طاولة التجارب — ${formatPriceText(floorData.extras.shapesCost)}`,
+      pos: new THREE.Vector3(-1.5, yBase, -0.2),
+      color: 0x0284c7,
+      onBuy: () => {
+        bench.group.visible = true;
+        atom.group.visible = true;
+        if (!isRestoringSave) onToast?.('تم بناء طاولة التجارب ونموذج الذرة!');
+      },
+    });
+
+    steps.push({
       label: floorIdx === 0 ? 'سور الدور الأول + الباب + الزجاج' : 'سور الدور + واجهة الزجاج الشفاف',
       cost: floorData.extras.wallCost,
       padText: floorIdx === 0
@@ -998,6 +1653,56 @@ const scale = 1.45;
         if (!isRestoringSave) onToast?.(floorIdx === 0 ? 'تم بناء السور والباب والواجهة الزجاجية!' : 'تم بناء السور والواجهة الزجاجية الكاملة!');
       },
     });
+
+    if (floorData.unlockExport) {
+      steps.push({
+        label: 'تمديد الشارع الخارجي',
+        cost: floorData.roadCost,
+        padText: `الشارع الخارجي — ${formatPriceText(floorData.roadCost)}`,
+        pos: new THREE.Vector3(-1.5, yBase, -2.6),
+        color: 0x475569,
+        onBuy: () => {
+          ensureRoad();
+          if (!isRestoringSave) onToast?.('تم بناء الشارع ورا المصنع!');
+        },
+      });
+      steps.push({
+        label: 'الزرع والأشجار بالخارج',
+        cost: floorData.greeneryCost,
+        padText: `الزرع والأشجار — ${formatPriceText(floorData.greeneryCost)}`,
+        pos: new THREE.Vector3(-1.5, yBase, -1.4),
+        color: 0x16a34a,
+        onBuy: () => {
+          ensureGreenery();
+          if (!isRestoringSave) onToast?.('تمت زراعة الأشجار على جنبين الشارع!');
+        },
+      });
+      steps.push({
+        label: 'عربية التصدير الكبيرة',
+        cost: floorData.truckCost,
+        padText: `عربية التصدير — ${formatPriceText(floorData.truckCost)}`,
+        pos: new THREE.Vector3(-1.5, yBase, -0.2),
+        color: 0x0284c7,
+        onBuy: () => {
+          ensureTruck();
+          if (!isRestoringSave) onToast?.('عربية التصدير نزلت الشارع!');
+        },
+      });
+    }
+
+    if (trophy) {
+      steps.push({
+        label: 'درع قمة المصنع',
+        cost: floorData.trophyCost,
+        padText: `درع القمة — ${formatPriceText(floorData.trophyCost)}`,
+        pos: new THREE.Vector3(-1.5, yBase, -1.0),
+        color: 0xeab308,
+        onBuy: () => {
+          trophy.group.visible = true;
+          if (!isRestoringSave) onToast?.('مبروك! قفلت الدور الخامس بنجاح!');
+        },
+      });
+    }
 
     if (stairsGroup && floorData.extras.nextFloorCost > 0) {
       steps.push({
@@ -1099,6 +1804,9 @@ const scale = 1.45;
       loadPart(partIndex + 1);
       setPlayerPos?.(0, 0, 2.2);
       saveProgress();
+    } else {
+      rebirthTriggered = false;
+      onToast?.('وصلت لآخر مرحلة — خلّصت اللعبة! 🎉');
     }
   }
 
@@ -1127,10 +1835,7 @@ const scale = 1.45;
         const floorData = partData.floors[fRuntime.floorIdx];
         const mat = floorData.materials[Math.floor(Math.random() * floorData.materials.length)];
         recordMaterialDiscovery(mat);
-        const mesh = new THREE.Mesh(
-          createMaterialGeometry(mat.shape, mat.scale),
-          new THREE.MeshStandardMaterial({ color: mat.color })
-        );
+        const mesh = new THREE.Mesh(getDropGeometry(mat.shape, mat.scale), getDropMaterial(mat.color));
         const startZ = BELT_BASE_Z - BELT_HALF_LEN + 0.35;
         mesh.position.set(fRuntime.beltX, fRuntime.yBase + 0.42, startZ);
         scene.add(mesh);
@@ -1246,7 +1951,7 @@ promptEl.textContent = nearPrompt;
       }
 
       // البسطة العلوية اللي تدخّلك الدور الأعلى
-      if (x >= 5.0 && x <= STAIR_FLIGHT2_X + 1.2 && z >= STAIR_Z_START - 0.4 && z <= STAIR_Z_START + 1.6) {
+      if (x >= 5.0 && x <= STAIR_FLIGHT2_X + 1.2 && z >= 2.2 && z <= 4.3) {
         const topY = fRuntime.yBase + FLOOR_HEIGHT;
         if (currentY + 1.9 >= topY) bestY = Math.max(bestY, topY);
       }
@@ -1262,6 +1967,21 @@ promptEl.textContent = nearPrompt;
     const pPos = playerStateRef || getPlayerPos?.();
     if (rebirthGroup.visible) outerVortex.rotation.z += 1.6 * safeDt;
 
+    for (const a of buildAnimators) {
+      if (a.group.visible) a.tick(safeDt);
+    }
+    updateTruck(safeDt);
+
+    const follow = Math.min(1, safeDt * 5);
+    for (const av of remoteAvatarMeshes.values()) {
+      if (av.target) av.group.position.lerp(av.target, follow);
+      if (typeof av.targetAngle === 'number') {
+        const cur = av.group.rotation.y;
+        const diff = Math.atan2(Math.sin(av.targetAngle - cur), Math.cos(av.targetAngle - cur));
+        av.group.rotation.y = cur + diff * follow;
+      }
+    }
+
     saveTimer += safeDt;
     if (saveTimer >= 2.0) {
       saveTimer = 0;
@@ -1274,6 +1994,7 @@ promptEl.textContent = nearPrompt;
       sendWorldHeartbeat(pPos);
       syncWorldPlayers();
       chatUI.sync();
+      refreshFactorySign();
     }
 
     refreshHud();
@@ -1293,15 +2014,21 @@ promptEl.textContent = nearPrompt;
     if (saved.equippedOutfitId) equippedOutfitId = saved.equippedOutfitId;
     if (Array.isArray(saved.discoveredMaterials)) discoveredMaterials = [...new Set(saved.discoveredMaterials)];
     loadPart(Number(saved.partIndex) || 0, saved.floorSteps);
-    if (saved.coatOwned) {
-      coatOwned = true;
-      coatEquipped = Boolean(saved.coatEquipped);
-      applyEquippedOutfitVisual();
-    }
+    coatOwned = Boolean(saved.coatOwned);
+    coatEquipped = Boolean(saved.coatEquipped);
+    applyEquippedOutfitVisual();
     if (saved.playerPos) setPlayerPos?.(saved.playerPos.x, saved.playerPos.y, saved.playerPos.z);
   } else {
     loadPart(0);
   }
+
+  function removeSelfFromWorld() {
+    if (!FIREBASE_DB_URL.startsWith('https://')) return;
+    try {
+      fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`, { method: 'DELETE', keepalive: true }).catch(() => {});
+    } catch (_) {}
+  }
+  window.addEventListener('pagehide', removeSelfFromWorld);
 
   allocateWorldSlot();
 
