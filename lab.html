@@ -27,11 +27,23 @@
       font-family: Tahoma, Arial, sans-serif;
     }
 
-    #canvas-container, #stage {
+    /* الحاوية بتغطي الشاشة كلها دايمًا (حتى لو فيه أي شريط تاني في الصفحة) */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+    }
+
+    #stage {
       position: relative;
       width: 100%;
       height: 100%;
       overflow: hidden;
+    }
+
+    /* شريط المنصة (MADAR ☰) مش محتاجينه جوه اللعبة */
+    #madar-bar, #madar-overlay, #madar-drawer {
+      display: none !important;
     }
 
     /* إخفاء لوحة المواد واللوحات الجانبية القديمة بالكامل */
@@ -393,7 +405,7 @@
     </div>
   </div>
 
-  <script type="module" src="js/lab.js?v=12"></script>
+  <script type="module" src="js/lab.js?v=20261219c"></script>
   <script>
     // زر الخروج من اللعبة مع حفظ التقدم
     document.getElementById('exit-game-btn')?.addEventListener('click', () => {
