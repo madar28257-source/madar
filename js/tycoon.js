@@ -10,8 +10,14 @@ import {
   CHEMICAL_CODEX_NOTES,
   REBIRTH_TIERS,
   OUTFIT_SHOP_ITEMS,
-} from './tycoon-data.js';
-import { createLeaderboard, formatMoney } from './leaderboard.js';
+} from './tycoon-data.js?v=20261219c';
+import { createLeaderboard, formatMoney } from './leaderboard.js?v=20261219c';
+
+// رقم الإصدار: بيظهر في نافذة العالم عشان تتأكدوا إنكم على نفس النسخة
+const TYCOON_BUILD = '20261219c';
+const WORLD_CHOICE_KEY = 'madar_tycoon_world_v1';
+const WORLD_LIST_SIZE = 6;
+const isValidWorldId = (id) => typeof id === 'string' && /^(world_\d{1,2}|room_[A-Z0-9]{3,8})$/.test(id);
 
 const FLOOR_HEIGHT = 3.0;
 const BELT_BASE_X = 3.2;
@@ -608,7 +614,7 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet }) {
       }
       onNet?.('chat-read', true, res.status);
       const data = await res.json();
-      if (!data) return;
+      if (!data || worldId !== getWorldId()) return;
       // مفاتيح Firebase مترتبة زمنيًا، فبنرتّب بيها (ومنعتمدش على ساعة الجهاز)
       const entries = Object.entries(data)
         .filter(([, m]) => m && m.text)
@@ -625,7 +631,12 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet }) {
     } catch (_) {}
   }
 
-  return { sync };
+  function reset() {
+    lastSig = '';
+    msgList.innerHTML = '';
+  }
+
+  return { sync, reset };
 }
 
 export function createTycoonSystem({
@@ -658,6 +669,7 @@ export function createTycoonSystem({
 
   let activeWorldNumber = 1;
   let activeWorldId = 'world_1';
+  let activeWorldLabel = 'عالم #1';
   const remotePeers = new Map();
   const remoteAvatarMeshes = new Map();
   const remoteFactoryMeshes = new Map();
@@ -752,7 +764,7 @@ export function createTycoonSystem({
     const nameEl = document.getElementById('world-name-label');
     const countEl = document.getElementById('world-players-count');
     const capEl = document.getElementById('lb-cap');
-    if (nameEl) nameEl.textContent = `عالم #${activeWorldNumber}`;
+    if (nameEl) nameEl.textContent = `${activeWorldLabel} ▾`;
     if (countEl) {
       countEl.textContent = `${netBad.size ? '⚠️ ' : ''}${Math.min(WORLD_MAX_PLAYERS, Math.max(1, playerCountInWorld))}/${WORLD_MAX_PLAYERS}`;
     }
@@ -783,7 +795,6 @@ export function createTycoonSystem({
       }
     }
 
-    let slotIdx = 1;
     for (const [id, peer] of remotePeers.entries()) {
       let avatar = remoteAvatarMeshes.get(id);
       if (avatar && !avatar.customBody && createAvatarBody) {
@@ -819,12 +830,14 @@ export function createTycoonSystem({
 
       let fMesh = remoteFactoryMeshes.get(id);
       if (!fMesh) {
-        fMesh = createRemoteFactoryPreview(peer.name || 'لاعب', slotIdx);
-        fMesh.userData.slotIdx = slotIdx;
+        const usedSlots = new Set([...remoteFactoryMeshes.values()].map((f) => f.userData.slotIdx));
+        let slot = 1;
+        while (usedSlots.has(slot)) slot += 1;
+        fMesh = createRemoteFactoryPreview(peer.name || 'لاعب', slot);
+        fMesh.userData.slotIdx = slot;
         scene.add(fMesh);
         remoteFactoryMeshes.set(id, fMesh);
       }
-      slotIdx += 1;
     }
   }
 
@@ -860,7 +873,8 @@ export function createTycoonSystem({
       return;
     }
     try {
-      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players.json`);
+      const worldAtStart = activeWorldId;
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldAtStart}/players.json`);
       if (!res.ok) {
         markNet('players-read', false, res.status);
         updateWorldHeaderUI(1);
@@ -868,6 +882,7 @@ export function createTycoonSystem({
       }
       markNet('players-read', true, res.status);
       const playersObj = (await res.json()) || {};
+      if (worldAtStart !== activeWorldId) return;
 
       // كل الأوقات في الداتابيز وقت السيرفر، فبنقارن بآخر نبضة ليا أنا (مش بساعة الجهاز)
       const myTs = Number(playersObj[peerId]?.updatedAt) || 0;
@@ -924,34 +939,244 @@ export function createTycoonSystem({
     }
   }
 
+  // ===== اختيار العالم / غرفة الأصحاب =====
+  function readWorldChoice() {
+    try {
+      return localStorage.getItem(WORLD_CHOICE_KEY) || 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  }
+
+  function saveWorldChoice(value) {
+    try {
+      localStorage.setItem(WORLD_CHOICE_KEY, value);
+    } catch (_) {}
+  }
+
+  function worldLabelOf(id) {
+    if (id.startsWith('room_')) return `غرفة ${id.slice(5)}`;
+    return `عالم #${Number(id.slice(6)) || 1}`;
+  }
+
+  function setActiveWorld(id) {
+    activeWorldId = id;
+    activeWorldNumber = id.startsWith('world_') ? Number(id.slice(6)) || 1 : 0;
+    activeWorldLabel = worldLabelOf(id);
+  }
+
+  // لاعبين عالم معين. الأوقات وقت السيرفر، فبنقارن بأحدث نبضة في العالم ده
+  async function fetchWorldPlayers(id) {
+    try {
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${id}/players.json`);
+      if (!res.ok) return null;
+      const obj = (await res.json()) || {};
+      const stamps = Object.values(obj).map((p) => Number(p?.updatedAt) || 0);
+      const ref = stamps.length ? Math.max(...stamps) : 0;
+      const list = Object.entries(obj)
+        .filter(([, p]) => p)
+        .map(([pid, p]) => ({
+          id: pid,
+          name: String(p.name || 'لاعب').slice(0, 24),
+          age: Math.max(0, ref - (Number(p.updatedAt) || 0)),
+          isMe: pid === peerId,
+        }));
+      return { list, active: list.filter((p) => !p.isMe && p.age < STALE_PLAYER_MS).length };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function pickAutoWorld() {
+    for (let wNum = 1; wNum <= 50; wNum++) {
+      const id = `world_${wNum}`;
+      const info = await fetchWorldPlayers(id);
+      if (!info) {
+        markNet('players-read', false, 0);
+        return 'world_1';
+      }
+      if (info.active < WORLD_MAX_PLAYERS) return id;
+    }
+    return 'world_1';
+  }
+
+  function clearRemoteWorldState() {
+    for (const item of remoteAvatarMeshes.values()) scene.remove(item.group);
+    remoteAvatarMeshes.clear();
+    for (const f of remoteFactoryMeshes.values()) scene.remove(f);
+    remoteFactoryMeshes.clear();
+    remotePeers.clear();
+    knownPeerIds = null;
+    knownPeerNames.clear();
+  }
+
+  async function joinWorld(id, choice = id) {
+    if (!isValidWorldId(id)) return false;
+    if (id === activeWorldId) {
+      saveWorldChoice(choice);
+      return true;
+    }
+    const info = await fetchWorldPlayers(id);
+    if (info && info.active >= WORLD_MAX_PLAYERS) {
+      onToast?.(`${worldLabelOf(id)} ممتلئ (${WORLD_MAX_PLAYERS}/${WORLD_MAX_PLAYERS})`);
+      return false;
+    }
+    try {
+      fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`, { method: 'DELETE' }).catch(() => {});
+    } catch (_) {}
+    clearRemoteWorldState();
+    setActiveWorld(id);
+    saveWorldChoice(choice);
+    chatUI.reset();
+    updateWorldHeaderUI(1);
+    await sendWorldHeartbeat(getPlayerPos?.());
+    await syncWorldPlayers();
+    await chatUI.sync();
+    onToast?.(`دخلت ${activeWorldLabel}`);
+    return true;
+  }
+
+  function initWorldPickerUI() {
+    const pill = document.getElementById('hud-world');
+    if (!pill || document.getElementById('rw-world-modal')) return;
+    pill.style.cursor = 'pointer';
+    pill.setAttribute('role', 'button');
+    pill.title = 'اختيار العالم أو غرفة الأصحاب';
+
+    const style = document.createElement('style');
+    style.textContent = `
+      #rw-world-modal { position: fixed; inset: 0; z-index: 10050; display: none; align-items: center; justify-content: center; background: rgba(2, 6, 23, 0.64); }
+      #rw-world-modal.open { display: flex; }
+      #rw-world-modal .rw-card { width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; box-sizing: border-box; background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 18px; padding: 12px 14px; font-family: Tahoma, Arial, sans-serif; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+      #rw-world-modal .rw-head { display: flex; align-items: center; justify-content: space-between; font-size: 1.05rem; }
+      #rw-world-modal .rw-x { background: transparent; border: 0; color: #94a3b8; font-size: 1.2rem; cursor: pointer; }
+      #rw-world-modal .rw-now { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: rgba(56, 189, 248, 0.12); font-size: 0.92rem; }
+      #rw-world-modal .rw-sec { margin: 10px 0 5px; color: #94a3b8; font-size: 0.8rem; }
+      #rw-world-modal .rw-list { display: flex; flex-direction: column; gap: 5px; }
+      #rw-world-modal .rw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-radius: 10px; background: #1e293b; font-size: 0.88rem; }
+      #rw-world-modal .rw-row.here { outline: 1px solid #38bdf8; }
+      #rw-world-modal .rw-n { color: #94a3b8; font-size: 0.8rem; margin-inline-start: auto; }
+      #rw-world-modal button { background: #334155; color: #e2e8f0; border: 0; border-radius: 9px; padding: 6px 12px; font-family: inherit; cursor: pointer; }
+      #rw-world-modal button:disabled { opacity: 0.45; cursor: default; }
+      #rw-world-modal .rw-go { background: #0284c7; font-weight: bold; }
+      #rw-world-modal .rw-room { display: flex; gap: 6px; }
+      #rw-world-modal .rw-room input { flex: 1; min-width: 0; background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 9px; padding: 7px 10px; font-family: inherit; text-transform: uppercase; letter-spacing: 2px; text-align: center; }
+      #rw-world-modal .rw-note, #rw-world-modal .rw-empty { color: #94a3b8; font-size: 0.76rem; margin-top: 5px; }
+      #rw-world-modal .rw-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; color: #64748b; font-size: 0.72rem; }
+    `;
+    document.head.appendChild(style);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'rw-world-modal';
+    overlay.innerHTML = `
+      <div class="rw-card" dir="rtl">
+        <div class="rw-head"><b>🌐 اختار العالم</b><button type="button" class="rw-x" id="rw-close">✕</button></div>
+        <div class="rw-now" id="rw-now"></div>
+        <div class="rw-sec">عوالم مفتوحة</div>
+        <div class="rw-list" id="rw-worlds"></div>
+        <div class="rw-sec">غرفة الأصحاب (كود)</div>
+        <div class="rw-room">
+          <input id="rw-code" maxlength="8" placeholder="كود الغرفة" autocomplete="off" />
+          <button type="button" id="rw-dice" title="كود عشوائي">🎲</button>
+          <button type="button" id="rw-join" class="rw-go">ادخل</button>
+        </div>
+        <div class="rw-note">اتفقوا على نفس الكود وادخلوا الاتنين — الغرفة بتتعمل لوحدها وبتشيل ${WORLD_MAX_PLAYERS} لاعبين.</div>
+        <div class="rw-sec">اللاعبين في عالمك</div>
+        <div class="rw-list" id="rw-players"></div>
+        <div class="rw-foot"><button type="button" id="rw-auto">رجوع للتلقائي</button><span>الإصدار ${TYCOON_BUILD}</span></div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const q = (sel) => overlay.querySelector(sel);
+    const nowEl = q('#rw-now');
+    const worldsEl = q('#rw-worlds');
+    const playersEl = q('#rw-players');
+    const codeEl = q('#rw-code');
+    let timer = null;
+
+    async function refresh() {
+      const ids = Array.from({ length: WORLD_LIST_SIZE }, (_, i) => `world_${i + 1}`);
+      const [cur, ...others] = await Promise.all([fetchWorldPlayers(activeWorldId), ...ids.map((id) => fetchWorldPlayers(id))]);
+      const count = 1 + (cur ? cur.active : 0);
+      nowEl.innerHTML = `أنت في: <b>${escapeHtml(activeWorldLabel)}</b> — ${count}/${WORLD_MAX_PLAYERS}${netBad.size ? ' ⚠️ فيه مشكلة في الاتصال' : ''}`;
+      worldsEl.innerHTML = others
+        .map((info, i) => {
+          const id = ids[i];
+          const here = id === activeWorldId;
+          const n = info ? info.active + (here ? 1 : 0) : 0;
+          const full = n >= WORLD_MAX_PLAYERS;
+          const label = here ? 'أنت هنا' : full ? 'ممتلئ' : 'ادخل';
+          return `<div class="rw-row${here ? ' here' : ''}"><span>${escapeHtml(worldLabelOf(id))}</span><span class="rw-n">${info ? `${n}/${WORLD_MAX_PLAYERS}` : '؟'}</span><button type="button" data-join="${id}"${here || full ? ' disabled' : ''}>${label}</button></div>`;
+        })
+        .join('');
+      const shown = cur ? cur.list.filter((p) => p.isMe || p.age < 120000) : [];
+      playersEl.innerHTML = shown.length
+        ? shown
+            .map((p) => `<div class="rw-row"><span>${escapeHtml(p.name)}${p.isMe ? ' (أنت)' : ''}</span><span class="rw-n">${p.isMe || p.age < STALE_PLAYER_MS ? '🟢 نشط' : `⚪ متأخر ${Math.round(p.age / 1000)}ث`}</span></div>`)
+            .join('')
+        : '<div class="rw-empty">مفيش لاعبين تانيين دلوقتي</div>';
+    }
+
+    function open() {
+      overlay.classList.add('open');
+      refresh();
+      clearInterval(timer);
+      timer = setInterval(refresh, 4000);
+    }
+
+    function close() {
+      overlay.classList.remove('open');
+      clearInterval(timer);
+    }
+
+    worldsEl.addEventListener('click', async (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-join]') : null;
+      if (!btn || btn.disabled) return;
+      await joinWorld(btn.getAttribute('data-join'));
+      refresh();
+    });
+    q('#rw-join').addEventListener('click', async () => {
+      const code = String(codeEl.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      if (code.length < 3) {
+        onToast?.('اكتب كود من 3 حروف أو أرقام على الأقل');
+        return;
+      }
+      codeEl.value = code;
+      await joinWorld(`room_${code}`);
+      refresh();
+    });
+    q('#rw-dice').addEventListener('click', () => {
+      const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 5; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+      codeEl.value = code;
+    });
+    q('#rw-auto').addEventListener('click', async () => {
+      const id = await pickAutoWorld();
+      await joinWorld(id, 'auto');
+      saveWorldChoice('auto');
+      refresh();
+    });
+    q('#rw-close').addEventListener('click', close);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) close();
+    });
+    pill.addEventListener('click', open);
+  }
+
   async function allocateWorldSlot() {
     updateWorldHeaderUI(1);
     if (!FIREBASE_DB_URL.startsWith('https://')) return;
     try {
-      let chosenNum = 1;
-      for (let wNum = 1; wNum <= 50; wNum++) {
-        // بنسأل عن لاعبين العالم ده بس (مش الداتابيز كلها)
-        const res = await fetch(`${FIREBASE_DB_URL}/worlds/world_${wNum}/players.json`);
-        if (!res.ok) {
-          markNet('players-read', false, res.status);
-          break;
-        }
-        const playersObj = (await res.json()) || {};
-        // الأوقات وقت السيرفر: بنقارن بأحدث نبضة في العالم ده مش بساعة جهازي
-        const stamps = Object.values(playersObj).map((p) => Number(p?.updatedAt) || 0);
-        const ref = stamps.length ? Math.max(...stamps) : 0;
-        const activeCount = Object.entries(playersObj)
-          .filter(([id, p]) => id !== peerId && p && ref - (Number(p.updatedAt) || 0) < STALE_PLAYER_MS)
-          .length;
-
-        if (activeCount < WORLD_MAX_PLAYERS) {
-          chosenNum = wNum;
-          break;
-        }
+      let chosen = null;
+      const saved = readWorldChoice();
+      if (saved !== 'auto' && isValidWorldId(saved)) {
+        const info = await fetchWorldPlayers(saved);
+        if (info && info.active < WORLD_MAX_PLAYERS) chosen = saved;
+        else if (info) onToast?.('العالم اللي اخترته قبل كده ممتلئ، دخلتك عالم تاني');
       }
-
-      activeWorldNumber = chosenNum;
-      activeWorldId = `world_${chosenNum}`;
+      if (!chosen) chosen = await pickAutoWorld();
+      setActiveWorld(chosen);
       await sendWorldHeartbeat(getPlayerPos?.());
       await syncWorldPlayers();
       await chatUI.sync();
@@ -2029,6 +2254,17 @@ promptEl.textContent = nearPrompt;
     } catch (_) {}
   }
   window.addEventListener('pagehide', removeSelfFromWorld);
+
+  initWorldPickerUI();
+  console.info('[madar-tycoon] build', TYCOON_BUILD);
+  setTimeout(() => {
+    try {
+      if (!remotePeers.size && !sessionStorage.getItem('madar_world_hint')) {
+        sessionStorage.setItem('madar_world_hint', '1');
+        onToast?.('صحابك مش ظاهرين؟ اضغط على اسم العالم فوق وادخلوا نفس الغرفة');
+      }
+    } catch (_) {}
+  }, 15000);
 
   allocateWorldSlot();
 
