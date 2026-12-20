@@ -10,21 +10,39 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-import { createTycoonSystem } from './tycoon.js';
+import { createTycoonSystem } from './tycoon.js?v=20261219c';
 
 const $ = (id) => document.getElementById(id);
 
-// اسم الطالب الحقيقي من حساب المنصة (Firebase Auth). لو التحميل فشل بيفضل الاسم الافتراضي
-let playerDisplayName = 'طالب';
-import('../firebase.js')
-  .then(({ auth }) => {
-    const apply = (user) => {
-      playerDisplayName = String(user?.displayName || 'طالب').trim().slice(0, 24) || 'طالب';
-    };
-    apply(auth.currentUser);
-    auth.onAuthStateChanged(apply);
-  })
-  .catch(() => {});
+// شريط المنصة (MADAR ☰) بيتحمّل مع firebase.js ومش محتاجينه جوه اللعبة: بنخبّيه من الأول
+(function hidePlatformBar() {
+  const st = document.createElement('style');
+  st.textContent = '#madar-bar, #madar-overlay, #madar-drawer { display: none !important; }';
+  document.head.appendChild(st);
+})();
+
+function cachedStudentName() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem('madar_sidebar_user') || 'null');
+    return c && c.name ? String(c.name).replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+// اسم الطالب: من الكاش اللي بتحطه المنصة (من غير ما نحمّل حاجة). لو مش موجود نجيبه من حساب Firebase
+let playerDisplayName = cachedStudentName() || 'طالب';
+if (!cachedStudentName()) {
+  import('../firebase.js')
+    .then(({ auth }) => {
+      const apply = (user) => {
+        playerDisplayName = String(user?.displayName || 'طالب').trim().slice(0, 24) || 'طالب';
+      };
+      apply(auth.currentUser);
+      auth.onAuthStateChanged(apply);
+    })
+    .catch(() => {});
+}
 
 const WORLD_BOUNDS = {
   minX: -75,
@@ -533,45 +551,87 @@ function start3D() {
     });
   }
 
-  let cameraPointerId = null;
-  let lastCamX = 0;
-  let lastCamY = 0;
+  // ===== كاميرا زي روبلكس: سحب بإصبع للدوران، قرص بإصبعين للتقريب والتبعيد، وعجلة الماوس =====
+  const CAM_MIN = 1.8;
+  const CAM_MAX = 30;
+  let camDistTarget = 6;
+  try {
+    const saved = Number(localStorage.getItem('madar_cam_dist_v1'));
+    if (saved >= CAM_MIN && saved <= CAM_MAX) camDistTarget = saved;
+  } catch (_) {}
+  let camDist = camDistTarget;
   let camYaw = 0;
-  let camPitch = 0.28;
+  let camPitch = 0.32;
+  const camPointers = new Map();
+  let pinchStartDist = 1;
+  let pinchStartCam = camDistTarget;
+  let camSaveTimer = 0;
+
+  function saveCamDistSoon() {
+    clearTimeout(camSaveTimer);
+    camSaveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem('madar_cam_dist_v1', camDistTarget.toFixed(2));
+      } catch (_) {}
+    }, 500);
+  }
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
-    if (e.pointerId === joystickPointerId) return;
-    if (cameraPointerId !== null) return;
-    cameraPointerId = e.pointerId;
-    lastCamX = e.clientX;
-    lastCamY = e.clientY;
+    if (e.pointerId === joystickPointerId || camPointers.size >= 2) return;
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (camPointers.size === 2) {
+      const [a, b] = [...camPointers.values()];
+      pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      pinchStartCam = camDistTarget;
+    }
   });
 
   window.addEventListener('pointermove', (e) => {
     if (e.pointerId === joystickPointerId) {
       updateJoystickFromClient(e.clientX, e.clientY);
+      return;
     }
-    if (e.pointerId === cameraPointerId) {
-      const dx = e.clientX - lastCamX;
-      const dy = e.clientY - lastCamY;
-      lastCamX = e.clientX;
-      lastCamY = e.clientY;
+    const p = camPointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (camPointers.size === 1) {
       camYaw -= dx * 0.0065;
-      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.05, 0.85);
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.004, -0.12, 1.35);
+    } else if (camPointers.size === 2) {
+      const [a, b] = [...camPointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      camDistTarget = THREE.MathUtils.clamp(pinchStartCam * (pinchStartDist / d), CAM_MIN, CAM_MAX);
     }
   });
 
   function releasePointer(e) {
-    if (e.pointerId === joystickPointerId) {
-      resetJoystick();
-    }
-    if (e.pointerId === cameraPointerId) {
-      cameraPointerId = null;
-    }
+    if (e.pointerId === joystickPointerId) resetJoystick();
+    if (camPointers.delete(e.pointerId)) saveCamDistSoon();
   }
+
+  renderer.domElement.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      camDistTarget = THREE.MathUtils.clamp(camDistTarget * Math.exp(e.deltaY * 0.0012), CAM_MIN, CAM_MAX);
+      saveCamDistSoon();
+    },
+    { passive: false }
+  );
 
   window.addEventListener('pointerup', releasePointer);
   window.addEventListener('pointercancel', releasePointer);
+
+  // تلميح مرة واحدة بس
+  try {
+    if (!localStorage.getItem('madar_cam_hint_v1')) {
+      localStorage.setItem('madar_cam_hint_v1', '1');
+      setTimeout(() => toast('اسحب بصباعك لتدوير الكاميرا، وقرّب وبعّد بصباعين'), 3500);
+    }
+  } catch (_) {}
   window.addEventListener('beforeunload', () => tycoon.saveProgress?.());
   // على الموبايل beforeunload مش مضمون، فبنحفظ كمان لما الصفحة تتخفي
   window.addEventListener('pagehide', () => tycoon.saveProgress?.());
@@ -650,15 +710,20 @@ function start3D() {
 
     tycoon.update?.(dt, playerState);
 
-    const dist = 4.2;
-    const targetCamX = playerState.x + Math.sin(camYaw) * dist;
-    const targetCamZ = playerState.z + Math.cos(camYaw) * dist;
-    const targetCamY = Math.max(1.0, playerState.y + 1.5 + Math.sin(camPitch) * dist);
+    camDist += (camDistTarget - camDist) * Math.min(1, dt * 10);
+    const cp = Math.cos(camPitch);
+    const sp = Math.sin(camPitch);
+    const lookY = playerState.y + 1.3;
+    const targetCamX = playerState.x + Math.sin(camYaw) * cp * camDist;
+    const targetCamZ = playerState.z + Math.cos(camYaw) * cp * camDist;
+    const groundAtCam = tycoon.getGroundHeightAt ? tycoon.getGroundHeightAt(targetCamX, targetCamZ, playerState.y) : 0;
+    const targetCamY = Math.max(lookY + sp * camDist, groundAtCam + 0.45, 0.45);
 
-    camera.position.x += (targetCamX - camera.position.x) * Math.min(1, dt * 12);
-    camera.position.z += (targetCamZ - camera.position.z) * Math.min(1, dt * 12);
-    camera.position.y += (targetCamY - camera.position.y) * Math.min(1, dt * 12);
-    camera.lookAt(playerState.x, playerState.y + 1.25, playerState.z);
+    const follow = Math.min(1, dt * 14);
+    camera.position.x += (targetCamX - camera.position.x) * follow;
+    camera.position.z += (targetCamZ - camera.position.z) * follow;
+    camera.position.y += (targetCamY - camera.position.y) * follow;
+    camera.lookAt(playerState.x, lookY, playerState.z);
 
     composer.render();
   }
