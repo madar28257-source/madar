@@ -38,10 +38,11 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) { location.href = "index.html"; return; }
   try {
     const snap = await getDoc(doc(db, "users", user.uid));
-    const grade = snap.exists() ? snap.data().gradeLevel : "";
+    const u = snap.exists() ? snap.data() : {};
+    const grade = u.gradeLevel || "";
     if (!grade || grade === "3-prep") return setState("لا توجد تقييمات متاحة لصفك الدراسي.");
     const res = await getDocs(query(collection(db, "evaluations"), where("gradeLevel", "==", grade)));
-    all = res.docs.map((d) => d.data()).sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
+    all = res.docs.map((d) => d.data()).filter((e) => e.gradeLevel !== "2-sec" || !e.system || (e.system === "general" ? u.system === "general" : e.track === u.track)).sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
     render();
   } catch (e) {
     console.error(e);
