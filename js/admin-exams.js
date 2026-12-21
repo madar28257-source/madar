@@ -1,3 +1,4 @@
+import { mountPicker } from "./admin-subjects.js";
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
@@ -6,6 +7,7 @@ let allExams = [];
 let allResults = [];
 let currentFilter = "all";
 let allowedGrades = [];
+let picker = null;
 let isSuperAdmin = false;
 
 onAuthStateChanged(auth, async (user) => {
@@ -27,16 +29,7 @@ onAuthStateChanged(auth, async (user) => {
         }
     });
 
-    // قفل خانة السنة لو مش سوبر أدمن
-    const gradeSelect = document.getElementById('exam-grade');
-    if (!isSuperAdmin) {
-        gradeSelect.value = allowedGrades[0];
-        gradeSelect.disabled = true; // يقفلها
-        // نظهر باقي الاختيارات كأنها موجودة عشان شكل الفورم ميبقاش بايظ
-        const systemGroup = document.getElementById('system-group');
-        if(allowedGrades[0] === '2-sec') systemGroup.classList.remove('hidden-field');
-    }
-
+    picker = mountPicker({ grade: 'exam-grade', subject: 'exam-subject', allowed: cleanEmail === "mohamed7@gmail.com" ? ["all"] : allowedGrades });
     loadData(); 
   } else { 
     window.location.href = "../index.html"; 
@@ -156,10 +149,7 @@ document.getElementById("add-question-btn").addEventListener("click", addQuestio
 
 // حفظ الامتحان
 document.getElementById("save-exam-btn").addEventListener("click", async () => {
-  const grade = document.getElementById('exam-grade').value; // هنجيب القيمة حتى لو disabled
-  const system = grade === '2-sec' ? document.getElementById('exam-system').value : null;
-  const track = (grade === '2-sec' && system === 'baccalaureate') ? document.getElementById('exam-track').value : null;
-  const subject = document.getElementById("exam-subject").value.trim();
+  const { gradeLevel: grade, system, track, subject } = picker.get();
   const title = document.getElementById("exam-title").value.trim();
   const duration = parseInt(document.getElementById("exam-duration").value);
 
