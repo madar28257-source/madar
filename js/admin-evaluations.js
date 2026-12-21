@@ -1,9 +1,11 @@
+import { mountPicker } from "./admin-subjects.js";
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
 let currentUserIsSuper = false;
 let allowedGrades = [];
+let picker = null;
 
 onAuthStateChanged(auth, async (user) => {
   if (user) { 
@@ -24,11 +26,7 @@ onAuthStateChanged(auth, async (user) => {
     });
 
     // قفل السنة للمدرس
-    const gradeSelect = document.getElementById('eval-grade');
-    if (!currentUserIsSuper) {
-        gradeSelect.value = allowedGrades[0];
-        gradeSelect.disabled = true; 
-    }
+    picker = mountPicker({ grade: 'eval-grade', subject: 'eval-subject', allowed: cleanEmail === "mohamed7@gmail.com" ? ["all"] : allowedGrades });
     
     loadExistingEvals(); 
   } else { 
@@ -37,9 +35,8 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 document.getElementById("save-eval-btn").addEventListener("click", async () => {
-  const grade = document.getElementById("eval-grade").value;
+  const { gradeLevel: grade, system, track, subject } = picker.get();
   const group = document.getElementById("eval-group").value;
-  const subject = document.getElementById("eval-subject").value.trim();
   const title = document.getElementById("eval-title").value.trim();
   const imageUrl = document.getElementById("eval-image").value.trim();
 
@@ -53,7 +50,7 @@ document.getElementById("save-eval-btn").addEventListener("click", async () => {
 
   try {
     await addDoc(collection(db, "evaluations"), {
-      gradeLevel: grade, group: group, subject: subject, title: title, imageUrl: imageUrl, createdAt: serverTimestamp()
+      gradeLevel: grade, system, track, group: group, subject: subject, title: title, imageUrl: imageUrl, createdAt: serverTimestamp()
     });
 
     Swal.fire({ icon: 'success', title: 'تم بنجاح!', text: 'تم حفظ التقييم.', background: '#12121f', color: '#fff' });
