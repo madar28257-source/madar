@@ -1,9 +1,11 @@
+import { mountPicker } from "./admin-subjects.js";
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
 let isSuper = false;
 let allowedGrades = [];
+let picker = null;
 
 onAuthStateChanged(auth, async (user) => {
   if (user) {
@@ -24,11 +26,7 @@ onAuthStateChanged(auth, async (user) => {
     });
 
     // قفل السنة للمدرس
-    const gradeSelect = document.getElementById('book-grade');
-    if (!isSuper) {
-        gradeSelect.value = allowedGrades[0];
-        gradeSelect.disabled = true; 
-    }
+    picker = mountPicker({ grade: 'book-grade', subject: 'book-subject', allowed: cleanEmail === "mohamed7@gmail.com" ? ["all"] : allowedGrades });
 
     loadExistingBooks();
   } else {
@@ -38,8 +36,7 @@ onAuthStateChanged(auth, async (user) => {
 
 // حفظ كتاب جديد
 document.getElementById("save-book-btn").addEventListener("click", async () => {
-  const grade = document.getElementById("book-grade").value;
-  const subject = document.getElementById("book-subject").value;
+  const { gradeLevel: grade, system, track, subject } = picker.get();
   const title = document.getElementById("book-title").value.trim();
   const description = document.getElementById("book-desc").value.trim();
   const pdfUrl = document.getElementById("book-url").value.trim();
@@ -54,7 +51,7 @@ document.getElementById("save-book-btn").addEventListener("click", async () => {
 
   try {
     await addDoc(collection(db, "books"), {
-      gradeLevel: grade, // حفظنا السنة هنا
+      gradeLevel: grade, system, track, // حفظنا السنة هنا
       subject: subject, title: title, description: description, pdfUrl: pdfUrl, createdAt: serverTimestamp()
     });
 
