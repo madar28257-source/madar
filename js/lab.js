@@ -10,7 +10,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-import { createTycoonSystem } from './tycoon.js?v=20261219c';
+import { createTycoonSystem } from './tycoon.js?v=20261220a';
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,10 +45,10 @@ if (!cachedStudentName()) {
 }
 
 const WORLD_BOUNDS = {
-  minX: -75,
-  maxX: 75,
-  minZ: -85,
-  maxZ: 65,
+  minX: -175,
+  maxX: 175,
+  minZ: -110,
+  maxZ: 150,
 };
 
 function cleanupLegacyLabUI() {
@@ -132,38 +132,47 @@ function buildEnvironment(scene) {
 
   // أماكن ممنوع فيها شجر: المصنع واليارد، معاينات مصانع اللاعبين، الشارع الخلفي، البحيرة، ممر الدخول
   const POND = { x: -13, z: 14, r: 3.2 };
+  // بيوت اللاعبين التانيين بتبقى على شبكة 36 × 64 بالنسبة لبيتي، فمفيش شجر جنبها ولا على شارع التصدير بتاعها
+  const nearPlot = (x, z, pad) => {
+    const cx = Math.round(x / 36) * 36;
+    const cz = Math.round(z / 64) * 64;
+    return Math.abs(x - cx) < 14 + pad && Math.abs(z - cz) < 13 + pad;
+  };
+  const nearPlotRoad = (x, z, pad) => {
+    const cx = Math.round(x / 36) * 36;
+    return Math.abs(x - cx) < 10 + pad && [-64, 0, 64].some((cz) => z - cz <= -5 + pad && z - cz > -50);
+  };
   const blocked = (x, z, pad = 0) =>
-    (Math.abs(x) < 14 + pad && z > -14 - pad && z < 14 + pad) ||
-    (Math.abs(x) > 14 - pad && Math.abs(x) < 31 + pad && z > -16 - pad && z < 66 + pad) ||
-    (Math.abs(x) < 10 + pad && z <= -5 + pad) ||
+    nearPlot(x, z, pad) ||
+    nearPlotRoad(x, z, pad) ||
     Math.hypot(x - POND.x, z - POND.z) < POND.r + 3 + pad ||
-    (Math.abs(x) < 4 + pad && z >= 7);
+    (Math.abs(x) < 4 + pad && z >= 7 && z < 40);
 
   // تلال بعيدة على الأفق
   const hills = inst(new THREE.ConeGeometry(1, 1, 6), mat(0xffffff, 0.95), 14);
   for (let i = 0; i < 14; i++) {
     const ang = (i / 14) * Math.PI * 2 + range(-0.15, 0.15);
-    const rad = range(92, 106);
+    const rad = range(205, 225);
     const h = range(14, 30);
-    put(hills, i, Math.cos(ang) * rad, h / 2 - 0.05, Math.sin(ang) * rad, range(12, 20), h, range(12, 20), rand() * 6);
+    put(hills, i, Math.cos(ang) * rad, h / 2 - 0.05, Math.sin(ang) * rad, range(16, 26), h, range(16, 26), rand() * 6);
     hills.setColorAt(i, color.setHSL(range(0.34, 0.4), range(0.38, 0.5), range(0.3, 0.4)));
   }
   finish(hills);
 
   // بقع عشب بدرجات مختلفة
-  const patches = inst(new THREE.CircleGeometry(1, 20), mat(0xffffff, 1), 18);
-  for (let i = 0; i < 18; i++) {
+  const patches = inst(new THREE.CircleGeometry(1, 20), mat(0xffffff, 1), 40);
+  for (let i = 0; i < 40; i++) {
     const r = range(5, 11);
-    put(patches, i, range(-95, 95), -0.012, range(-100, 80), r, r, r, 0, -Math.PI / 2);
+    put(patches, i, range(-200, 200), -0.012, range(-170, 200), r, r, r, 0, -Math.PI / 2);
     patches.setColorAt(i, color.setHSL(range(0.3, 0.4), range(0.5, 0.62), range(0.42, 0.55)));
   }
   finish(patches);
 
   // شجر (صنوبر وشجر مدوّر)
   const trees = [];
-  for (let attempt = 0; attempt < 1200 && trees.length < 70; attempt++) {
-    const x = range(-72, 72);
-    const z = range(-82, 62);
+  for (let attempt = 0; attempt < 3000 && trees.length < 130; attempt++) {
+    const x = range(-150, 150);
+    const z = range(-110, 170);
     if (blocked(x, z, 1.5)) continue;
     if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5)) continue;
     trees.push({ x, z, s: range(0.85, 1.5), pine: rand() < 0.55 });
@@ -260,8 +269,8 @@ function buildEnvironment(scene) {
     rocks.setColorAt(ri++, color.setHSL(0.1, 0.04, range(0.5, 0.64)));
   }
   while (ri < 24) {
-    const x = range(-70, 70);
-    const z = range(-80, 60);
+    const x = range(-150, 150);
+    const z = range(-110, 170);
     if (blocked(x, z, 0.5)) continue;
     const s = range(0.5, 1.4);
     put(rocks, ri, x, 0.25 * s, z, s, s * 0.7, s, rand() * 6);
@@ -290,7 +299,7 @@ function start3D() {
   scene.background = new THREE.Color(0x7dd3fc);
   scene.fog = new THREE.FogExp2(0xbae6fd, 0.003);
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 280);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 450);
 
   const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x4ade80, 1.1);
   scene.add(hemiLight);
@@ -343,7 +352,7 @@ function start3D() {
   composer.addPass(bloomPass);
 
   const grassGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(260, 260),
+    new THREE.PlaneGeometry(520, 520),
     new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.92 })
   );
   grassGround.rotation.x = -Math.PI / 2;
@@ -732,6 +741,13 @@ function start3D() {
   hideLoader();
   return {};
 }
+
+// موسيقى الخلفية: ملف منفصل، ولو مش موجود اللعبة بتكمّل عادي
+import('./game-music.js?v=20261220a')
+  .then(({ createGameMusic }) => {
+    createGameMusic().mountTopBarButton();
+  })
+  .catch(() => {});
 
 try {
   start3D();
