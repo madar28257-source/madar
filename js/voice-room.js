@@ -1,23 +1,23 @@
 // ============ صوت جماعي للغرف الخاصة بالكود بس (WebRTC) ============
 // - زرار الصوت بيظهر في الغرف بالكود (room_XXXX) بس، ومش بيظهر في العوالم العامة.
 // - المايك مقفول لحد ما اللاعب يفتحه بنفسه: مفيش طلب صلاحية ولا تسجيل قبل كده، واللاعب يقدر يسمع بس.
-// - الصوت بيروح من جهاز لجهاز مباشرة (مش بيتسجّل ومش بيعدّي على سيرفر)، وFirebase بيوصّل رسايل الاتصال بس.
+// - الصوت بيروح من جهاز لجهاز (ومش بيتسجّل). لو الشبكة مانعة الاتصال المباشر وفيه TURN متظبط، بيعدّي منه مشفّر.
+//   وFirebase بيوصّل رسايل الاتصال بس.
+import { STUN_SERVERS, TURN_CREDENTIALS_URL } from './voice-config.js?v=20261223a';
+
 // - أقصى عدد في الصوت 6 أشخاص (كل واحد متوصّل بالباقيين).
-const ICE_SERVERS = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-  // لو عندك سيرفر TURN ضيفه هنا (بيزوّد نسبة نجاح الاتصال على شبكات الموبايل):
-  // { urls: 'turn:YOUR_HOST:3478', username: 'USER', credential: 'PASSWORD' },
-];
+// إعدادات TURN (من غير أي مفاتيح سرية) في voice-config.js
 const MAX_VOICE = 6;
 const STALE_MS = 12000;
 const PURGE_MS = 60000;
 const SIGNAL_POLL_MS = 700;
 const MEMBER_POLL_MS = 3000;
 const SPEAK_POLL_MS = 200;
+const CONNECT_TIMEOUT_MS = 20000;
 const PEER_ID_RE = /^p_[a-z0-9]{6,12}$/;
 const isRoom = (id) => typeof id === 'string' && /^room_[A-Z0-9]{3,8}$/.test(id);
 
-export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onToast }) {
+export function createVoiceChat({ dbUrl, peerId, uid, getToken, cachedToken, getWorldId, getPlayerName, onToast }) {
   const toast = (m) => {
     try {
       onToast?.(m);
@@ -41,12 +41,19 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
   const earlyIce = new Map(); // ICE وصلت قبل العرض (ترتيب الوصول على السيرفر مش مضمون)
   const seenKeys = new Set();
   let signalsBusy = false;
+  const failed = new Set();
+  let micError = '';
   const timers = { members: 0, signals: 0, beat: 0, speak: 0 };
 
+  let epoch = 0; // بيزيد مع كل خروج، عشان أي عملية متأخرة ماترجّعش المايك أو الاتصال
+  let joining = false;
+  let micPending = false;
+  let iceServers = STUN_SERVERS;
   const base = (w = world) => `${dbUrl}/worlds/${w}/voice`;
   async function api(path, method = 'GET', body, extra = {}) {
     try {
-      const res = await fetch(`${base(extra.world)}${path}`, {
+      const token = extra.keepalive ? cachedToken?.() : await getToken?.();
+      const res = await fetch(`${base(extra.world)}${path}${token ? `?auth=${encodeURIComponent(token)}` : ''}`, {
         method,
         headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -59,7 +66,18 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
       return { ok: false, status: 0, data: null };
     }
   }
-  const signal = (to, type, data) => api(`/signals/${to}.json`, 'POST', { from: peerId, type, data: JSON.stringify(data) });
+  const signal = (to, type, data, cid) => api(`/signals/${to}.json`, 'POST', { from: peerId, uid, cid, type, data: JSON.stringify(data) });
+
+  // TURN اختياري: بيانات مؤقتة من سيرفر بيتأكد من تسجيل الدخول (شوف server/turn-worker.js)
+  async function loadIceServers() {
+    if (!TURN_CREDENTIALS_URL) return STUN_SERVERS;
+    try {
+      const res = await fetch(TURN_CREDENTIALS_URL, { method: 'POST', headers: { Authorization: `Bearer ${await getToken?.()}` } });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.iceServers) && data.iceServers.length) return data.iceServers;
+    } catch (_) {}
+    return STUN_SERVERS;
+  }
 
   // ---------- واجهة ----------
   let btn = null;
@@ -168,7 +186,7 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
     if (!panelOpen) return;
     const live = [...members.values()];
     statusEl.textContent = joined
-      ? `أنت في الصوت — ${live.length}/${MAX_VOICE}${needGesture ? ' — اضغط في أي مكان عشان الصوت يشتغل' : ''}`
+      ? `أنت في الصوت — ${live.length}/${MAX_VOICE}${needGesture ? ' — اضغط في أي مكان عشان الصوت يشتغل' : ''}${failed.size ? ' — ⚠️ تعذّر الاتصال بلاعب (شبكة الموبايل ممكن تحتاج TURN)' : ''}${micError ? ` — ${micError}` : ''}`
       : live.length
         ? `${live.length} في الصوت دلوقتي`
         : 'مفيش حد في الصوت دلوقتي';
@@ -187,7 +205,7 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
       const speak = el('span', { className: 'vc-speak' });
       speak.textContent = (me ? micOn && localSpeaking : c && c.speaking) ? '🔊' : '';
       const state = el('span', { className: 'vc-state' });
-      state.textContent = me ? (micOn ? 'المايك مفتوح' : 'مقفول') : !joined ? '' : c ? (c.state === 'connected' ? 'متوصّل' : 'بيتوصّل…') : 'بيتوصّل…';
+      state.textContent = me ? (micOn ? 'المايك مفتوح' : 'مقفول') : !joined ? '' : c?.state === 'connected' ? 'متوصّل' : failed.has(m.id) ? 'تعذّر الاتصال، بنحاول تاني' : 'بيتوصّل…';
       const row = el('div', { className: 'vc-row' }, [name, speak, state]);
       if (!me && c) {
         const mute = el('button', { type: 'button' });
@@ -242,13 +260,14 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
   async function heartbeat() {
     if (!joined) return;
     await api(`/members/${peerId}.json`, 'PUT', {
+      uid,
       name: String(getPlayerName?.() || 'لاعب').slice(0, 24),
       joinedAt: myJoinedAt || { '.sv': 'timestamp' },
       updatedAt: { '.sv': 'timestamp' },
     });
   }
 
-  async function pollMembers() {
+  async function pollMembers({ connect = true } = {}) {
     if (!isRoom(world)) return;
     const w = world;
     const res = await api('/members.json');
@@ -278,13 +297,19 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
         return;
       }
     }
-    if (joined) {
+    if (joined && connect) {
       for (const m of members.values()) {
         if (m.id === peerId) continue;
         const c = conns.get(m.id);
         if (c && c.joinedAt && m.joinedAt && c.joinedAt !== m.joinedAt) closeConn(m.id); // رجع تاني: نبدأ من الأول
-        if (c && !c.joinedAt) c.joinedAt = m.joinedAt;
-        c && (c.name = m.name);
+        else if (c && c.state !== 'connected' && Date.now() - c.lastOk > CONNECT_TIMEOUT_MS) {
+          retryAt.set(m.id, Date.now() + 2000);
+          closeConn(m.id); // اتصال معلّق: نعيد المحاولة
+          failed.add(m.id);
+        } else if (c) {
+          if (!c.joinedAt) c.joinedAt = m.joinedAt;
+          c.name = m.name;
+        }
         if (!conns.get(m.id) && peerId < m.id && Date.now() >= (retryAt.get(m.id) || 0)) {
           const nc = createConn(m.id, m.name, m.joinedAt);
           makeOffer(nc);
@@ -355,24 +380,43 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
     localSpeaking = false;
   }
 
+  function micErrorText(err) {
+    if (!window.isSecureContext) return 'المايك بيشتغل على رابط https بس';
+    if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'المتصفح منع المايك — فعّل صلاحية الميكروفون من إعدادات الموقع وحاول تاني';
+    if (err?.name === 'NotFoundError') return 'مفيش مايك متوصّل بالجهاز';
+    if (err?.name === 'NotReadableError') return 'المايك مشغول في تطبيق تاني (مكالمة مثلًا)';
+    return 'تعذّر تشغيل المايك';
+  }
+
   async function setMic(on) {
     if (!joined) return false;
     if (on) {
-      if (micOn) return true;
+      if (micOn || micPending) return micOn;
+      micPending = true;
+      const myEpoch = epoch;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+        if (myEpoch !== epoch || !joined) {
+          for (const t of stream.getTracks()) t.stop(); // خرج من الصوت وهو لسه بيوافق على الصلاحية
+          return false;
+        }
         micStream = stream;
         micTrack = stream.getAudioTracks()[0];
         micTrack.onended = () => {
           if (micOn) setMic(false);
         };
         for (const c of conns.values()) await c.sender?.replaceTrack(micTrack).catch(() => {});
+        if (myEpoch !== epoch) return false;
         micOn = true;
         localAnalyser = analyserFor(stream);
-      } catch (_) {
+      } catch (err) {
         micOn = false;
-        toast('المتصفح منع المايك — فعّله من إعدادات الموقع');
+        micError = micErrorText(err);
+        toast(micError);
+      } finally {
+        micPending = false;
       }
+      if (micOn) micError = '';
     } else {
       micOn = false;
       for (const c of conns.values()) await c.sender?.replaceTrack(silentTrack).catch(() => {});
@@ -383,18 +427,23 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
   }
 
   // ---------- الاتصالات ----------
-  function createConn(otherId, name, joinedAt) {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-    const c = { id: otherId, pc, sender: null, audioEl: null, pending: [], joinedAt: joinedAt || 0, name: name || 'لاعب', speaking: false, muted: false, state: 'new', analyser: null, createdAt: Date.now() };
+  function createConn(otherId, name, joinedAt, cid) {
+    const pc = new RTCPeerConnection({ iceServers });
+    const c = { cid: cid || Math.random().toString(36).slice(2, 10), lastOk: Date.now(), id: otherId, pc, sender: null, audioEl: null, pending: [], joinedAt: joinedAt || 0, name: name || 'لاعب', speaking: false, muted: false, state: 'new', analyser: null, createdAt: Date.now() };
     const track = micOn && micTrack ? micTrack : silentTrack;
     c.sender = pc.addTrack(track, micOn && micStream ? micStream : silentStream);
     pc.onicecandidate = (e) => {
-      if (e.candidate) signal(otherId, 'ice', e.candidate.toJSON ? e.candidate.toJSON() : e.candidate);
+      if (e.candidate) signal(otherId, 'ice', e.candidate.toJSON ? e.candidate.toJSON() : e.candidate, c.cid);
     };
     pc.ontrack = (e) => attachRemote(c, e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]));
     pc.onconnectionstatechange = () => {
       c.state = pc.connectionState;
+      if (pc.connectionState === 'connected') {
+        c.lastOk = Date.now();
+        failed.delete(otherId);
+      } else if (pc.connectionState === 'disconnected') c.lastOk = Date.now(); // مهلة قبل ما نعيد الاتصال
       if (pc.connectionState === 'failed') {
+        failed.add(otherId);
         retryAt.set(otherId, Date.now() + 5000);
         closeConn(otherId);
       }
@@ -454,7 +503,7 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
     try {
       const offer = await c.pc.createOffer();
       await c.pc.setLocalDescription(offer);
-      await signal(c.id, 'offer', c.pc.localDescription);
+      await signal(c.id, 'offer', c.pc.localDescription, c.cid);
     } catch (_) {
       closeConn(c.id);
     }
@@ -468,6 +517,10 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
   async function handleSignal(msg) {
     if (!msg || typeof msg !== 'object' || !PEER_ID_RE.test(String(msg.from)) || msg.from === peerId) return;
     const from = msg.from;
+    const cid = String(msg.cid || '');
+    // مانقبلش اتصال من حد مش موجود في صوت الغرفة
+    if (!members.has(from)) await pollMembers({ connect: false });
+    if (!joined || !members.has(from)) return;
     let data;
     try {
       data = JSON.parse(msg.data);
@@ -476,34 +529,32 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
     }
     if (msg.type === 'offer') {
       let c = conns.get(from);
-      if (c && peerId < from && c.pc.signalingState !== 'stable') return; // أنا اللي بعرض عليه، أتجاهل عرضه
-      if (c && (c.pc.connectionState === 'closed' || c.pc.connectionState === 'failed' || c.pc.signalingState === 'stable')) {
-        closeConn(from);
-        c = null;
-      }
+      if (c && c.cid === cid) return;
+      if (peerId < from) return; // أنا اللي بعرض عليه، أتجاهل عرضه
+      if (c) closeConn(from);
       const m = members.get(from);
-      if (!c) c = createConn(from, m?.name, m?.joinedAt);
-      const early = earlyIce.get(from);
+      c = createConn(from, m?.name, m?.joinedAt, cid);
+      const early = earlyIce.get(cid);
       if (early) {
         c.pending.push(...early);
-        earlyIce.delete(from);
+        earlyIce.delete(cid);
       }
       await c.pc.setRemoteDescription(data);
       await flushPending(c);
       const answer = await c.pc.createAnswer();
       await c.pc.setLocalDescription(answer);
-      await signal(from, 'answer', c.pc.localDescription);
+      await signal(from, 'answer', c.pc.localDescription, c.cid);
     } else if (msg.type === 'answer') {
       const c = conns.get(from);
-      if (!c || c.pc.signalingState !== 'have-local-offer') return;
+      if (!c || c.cid !== cid || c.pc.signalingState !== 'have-local-offer') return;
       await c.pc.setRemoteDescription(data);
       await flushPending(c);
     } else if (msg.type === 'ice') {
       const c = conns.get(from);
-      if (!c) {
-        const arr = earlyIce.get(from) || [];
+      if (!c || c.cid !== cid) {
+        const arr = earlyIce.get(cid) || [];
         if (arr.length < 40) arr.push(data);
-        earlyIce.set(from, arr);
+        earlyIce.set(cid, arr);
         return;
       }
       if (c.pc.remoteDescription) await c.pc.addIceCandidate(data).catch(() => {});
@@ -533,45 +584,70 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
 
   // ---------- دخول وخروج ----------
   async function joinVoice() {
-    if (joined || !isRoom(world)) return false;
+    if (joined || joining || !isRoom(world)) return false;
     if (!window.RTCPeerConnection) {
       toast('المتصفح ده مش بيدعم الصوت');
       return false;
     }
-    const first = await api('/members.json');
-    if (first.ok && first.data) {
-      const stamps = Object.values(first.data).map((m) => Number(m?.updatedAt) || 0);
-      const ref = stamps.length ? Math.max(...stamps) : 0;
-      const others = Object.entries(first.data).filter(([id, m]) => id !== peerId && m && ref - (Number(m.updatedAt) || 0) < STALE_MS);
-      if (others.length >= MAX_VOICE) {
-        toast(`الصوت ممتلئ (${MAX_VOICE} أشخاص)`);
-        return false;
-      }
-    }
+    // لازم قبل أي await عشان iOS يعتبرها من ضغطة المستخدم
     const ac = ensureAudio();
     if (!ac) {
       toast('المتصفح ده مش بيدعم الصوت');
       return false;
     }
     if (ac.resume) ac.resume();
-    await api(`/signals/${peerId}.json`, 'DELETE'); // رسائل قديمة
-    myJoinedAt = 0;
-    joined = true;
-    await heartbeat();
-    syncPolling();
-    await pollMembers();
-    toast('دخلت الصوت — المايك مقفول، افتحه لما تحب');
-    renderUI();
-    return true;
+    joining = true;
+    const myEpoch = epoch;
+    const w = world;
+    try {
+      const first = await api('/members.json');
+      if (!first.ok) {
+        toast(first.status === 401 || first.status === 403 ? 'قواعد الداتابيز مانعة الصوت' : 'مش قادر أوصل للصوت، اتأكد من النت');
+        return false;
+      }
+      if (first.data) {
+        const stamps = Object.values(first.data).map((m) => Number(m?.updatedAt) || 0);
+        const ref = stamps.length ? Math.max(...stamps) : 0;
+        const others = Object.entries(first.data).filter(([id, m]) => id !== peerId && m && m.uid !== uid && ref - (Number(m.updatedAt) || 0) < STALE_MS);
+        if (others.length >= MAX_VOICE) {
+          toast(`الصوت ممتلئ (${MAX_VOICE} أشخاص)`);
+          return false;
+        }
+      }
+      iceServers = await loadIceServers();
+      await api(`/signals/${peerId}.json`, 'DELETE'); // رسائل قديمة
+      if (myEpoch !== epoch || w !== world) return false;
+      myJoinedAt = 0;
+      joined = true;
+      failed.clear();
+      await heartbeat();
+      syncPolling();
+      await pollMembers();
+      announce();
+      toast('دخلت الصوت — المايك مقفول، افتحه لما تحب');
+      renderUI();
+      return true;
+    } finally {
+      joining = false;
+    }
   }
 
-  async function leaveVoice({ silent = false } = {}) {
-    if (!joined) return;
+  // الموسيقى بتوطى وإنت في الصوت
+  function announce() {
+    try {
+      window.dispatchEvent(new CustomEvent('madar:voice', { detail: { joined } }));
+    } catch (_) {}
+  }
+
+  async function leaveVoice({ silent = false, keepalive = false } = {}) {
+    epoch += 1;
     const w = world;
+    const wasJoined = joined;
     joined = false;
     micOn = false;
     for (const id of [...conns.keys()]) closeConn(id);
     earlyIce.clear();
+    failed.clear();
     stopMic();
     try {
       silentTrack?.stop?.();
@@ -581,10 +657,15 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
     silentStream = null;
     silentTrack = null;
     myJoinedAt = 0;
+    members.delete(peerId);
     syncPolling();
-    api(`/members/${peerId}.json`, 'DELETE', undefined, { world: w });
-    api(`/signals/${peerId}.json`, 'DELETE', undefined, { world: w });
+    announce();
     renderUI();
+    if (!wasJoined) return;
+    const extra = { world: w, keepalive };
+    const a = api(`/signals/${peerId}.json`, 'DELETE', undefined, extra);
+    const b = api(`/members/${peerId}.json`, 'DELETE', undefined, extra);
+    await Promise.all([a, b]);
     if (!silent) toast('طلعت من الصوت');
   }
 
@@ -594,22 +675,28 @@ export function createVoiceChat({ dbUrl, peerId, getWorldId, getPlayerName, onTo
       return;
     }
     const wasJoined = joined;
-    if (joined) await leaveVoice({ silent: true });
+    const leaving = leaveVoice({ silent: true });
     world = id;
     members = new Map();
     syncPolling();
     renderUI();
+    await leaving;
     if (wasJoined) toast('الصوت اتقفل لأنك غيّرت العالم');
   }
 
   window.addEventListener('pagehide', () => {
-    if (joined) {
-      try {
-        fetch(`${base()}/members/${peerId}.json`, { method: 'DELETE', keepalive: true }).catch(() => {});
-      } catch (_) {}
-    }
+    if (joined) leaveVoice({ silent: true, keepalive: true });
   });
 
   buildUI();
-  return { onWorldChanged, leave: () => leaveVoice(), isJoined: () => joined, isMicOn: () => micOn, _debug: { conns, members: () => members } };
+  renderUI();
+  return {
+    onWorldChanged,
+    join: joinVoice,
+    leave: (opts) => leaveVoice(opts),
+    setMic,
+    isJoined: () => joined,
+    isMicOn: () => micOn,
+    _debug: { conns, members: () => members, micTracks: () => (micStream ? micStream.getTracks() : []), lastSignal: handleSignal },
+  };
 }
