@@ -10,7 +10,12 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-import { createTycoonSystem } from './tycoon.js?v=20261220a';
+import { createTycoonSystem } from './tycoon.js?v=20261223a';
+import { loadAccount } from './tycoon-account.js?v=20261223a';
+import { createSaveStore } from './tycoon-save.js?v=20261223a';
+import { formatMoney } from './leaderboard.js?v=20261223a';
+
+const DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,29 +25,6 @@ const $ = (id) => document.getElementById(id);
   st.textContent = '#madar-bar, #madar-overlay, #madar-drawer { display: none !important; }';
   document.head.appendChild(st);
 })();
-
-function cachedStudentName() {
-  try {
-    const c = JSON.parse(sessionStorage.getItem('madar_sidebar_user') || 'null');
-    return c && c.name ? String(c.name).replace(/\s+/g, ' ').trim().slice(0, 24) : '';
-  } catch (_) {
-    return '';
-  }
-}
-
-// اسم الطالب: من الكاش اللي بتحطه المنصة (من غير ما نحمّل حاجة). لو مش موجود نجيبه من حساب Firebase
-let playerDisplayName = cachedStudentName() || 'طالب';
-if (!cachedStudentName()) {
-  import('../firebase.js')
-    .then(({ auth }) => {
-      const apply = (user) => {
-        playerDisplayName = String(user?.displayName || 'طالب').trim().slice(0, 24) || 'طالب';
-      };
-      apply(auth.currentUser);
-      auth.onAuthStateChanged(apply);
-    })
-    .catch(() => {});
-}
 
 const WORLD_BOUNDS = {
   minX: -175,
@@ -279,7 +261,7 @@ function buildEnvironment(scene) {
   finish(rocks);
 }
 
-function start3D() {
+function start3D({ account, store, initialSave }) {
   cleanupLegacyLabUI();
   const stage = $('stage') || document.body;
 
@@ -490,8 +472,10 @@ function start3D() {
     onPartChange: (partData) => {
       toast(`المرحلة الحالية: ${partData.name}`);
     },
-    getPlayerName: () => playerDisplayName,
     createAvatarBody: createRemoteAvatarBody,
+    account,
+    store,
+    initialSave,
   });
 
   const dracoLoader = new DRACOLoader();
@@ -739,22 +723,124 @@ function start3D() {
 
   requestAnimationFrame(frame);
   hideLoader();
-  return {};
+  return { tycoon };
 }
 
 // موسيقى الخلفية: ملف منفصل، ولو مش موجود اللعبة بتكمّل عادي
-import('./game-music.js?v=20261220a')
+import('./game-music.js?v=20261223a')
   .then(({ createGameMusic }) => {
-    createGameMusic().mountTopBarButton();
+    const music = createGameMusic();
+    music.mountTopBarButton();
+    window.__madarMusic = music; // للتشخيص
   })
   .catch(() => {});
 
-try {
-  start3D();
-} catch (e) {
-  console.error(e);
-  const nogl = $('nogl');
-  if (nogl) nogl.hidden = false;
-  hideLoader();
+// ===== شاشة رسايل بتغطي اللعبة (تسجيل الدخول / نقل الحفظ القديم / الحساب اتفتح في مكان تاني) =====
+function gate(message, buttons = []) {
+  return new Promise((resolve) => {
+    hideLoader();
+    document.getElementById('account-gate')?.remove();
+    const box = document.createElement('div');
+    box.id = 'account-gate';
+    box.setAttribute('dir', 'rtl');
+    box.style.cssText = 'position:fixed;inset:0;z-index:30000;display:flex;align-items:center;justify-content:center;background:rgba(6,7,11,.95);color:#f8fafc;font-family:Tahoma,Arial,sans-serif;padding:16px;';
+    const card = document.createElement('div');
+    card.style.cssText = 'width:min(440px,94vw);max-height:92vh;overflow:auto;text-align:center;line-height:1.8;';
+    const text = document.createElement('p');
+    text.style.cssText = 'white-space:pre-line;margin:0 0 14px;';
+    text.textContent = message;
+    card.appendChild(text);
+    for (const [label, value, color] of buttons) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.dataset.value = value;
+      b.style.cssText = `margin:4px;padding:10px 18px;border:0;border-radius:12px;cursor:pointer;font-family:inherit;font-weight:bold;color:#fff;background:${color || '#334155'};`;
+      b.addEventListener('click', () => {
+        box.remove();
+        resolve(value);
+      });
+      card.appendChild(b);
+    }
+    box.appendChild(card);
+    document.body.appendChild(box);
+  });
 }
-setTimeout(hideLoader, 4000);
+
+const goLogin = () => window.location.replace('index.html');
+
+async function boot() {
+  let account;
+  try {
+    account = await loadAccount();
+  } catch (e) {
+    console.error(e);
+    await gate('مش قادر أوصل لخدمة تسجيل الدخول. اتأكد من النت وحاول تاني.', [['إعادة المحاولة', 'retry', '#0284c7']]);
+    window.location.reload();
+    return;
+  }
+  if (!account) {
+    setTimeout(goLogin, 4000);
+    await gate('لازم تسجّل دخول الأول عشان تقدّمك يتحفظ على حسابك.', [['تسجيل الدخول', 'login', '#7c4dff']]);
+    goLogin();
+    return;
+  }
+
+  let game = null;
+  account.onAccountSwitch((kind) => {
+    game?.tycoon.freeze();
+    if (kind === 'signed-out') goLogin();
+    else window.location.reload();
+  });
+
+  const store = createSaveStore({
+    uid: account.uid,
+    dbUrl: DB_URL,
+    getToken: account.getToken,
+    cachedToken: account.cachedToken,
+  });
+  let { save, cloud } = await store.load();
+
+  const legacy = save ? null : store.legacyCandidate();
+  if (legacy) {
+    const floors = (legacy.floorSteps || []).filter((n) => Number(n) > 0).length;
+    const answer = await gate(
+      `لقينا تقدّم قديم محفوظ على المتصفح ده:\n💰 ${formatMoney(legacy.money)} — أدوار فيها بناء: ${floors} — Rebirth: ${Number(legacy.rebirthCount) || 0}\n\nلو ده بتاعك انقله لحساب "${account.getName()}". هيتنقل لحساب واحد بس.`,
+      [
+        ['أيوه، ده بتاعي — انقله', 'yes', '#16a34a'],
+        ['لأ، ابدأ حساب جديد', 'no'],
+      ]
+    );
+    if (!account.isStillSignedIn()) return;
+    if (answer === 'yes') save = store.adoptLegacy();
+    else store.declineLegacy();
+  }
+
+  store.onLost(async (reason) => {
+    game?.tycoon.freeze();
+    await gate(
+      reason === 'newer-cloud'
+        ? 'فيه نسخة أحدث من تقدّمك على السحابة. حدّث الصفحة عشان تكمّل منها.'
+        : 'حسابك اتفتح على جهاز أو تبويب تاني.\nوقّفنا اللعب هنا عشان التقدّم مايتلخبطش.',
+      [['العب هنا', 'here', '#7c4dff']]
+    );
+    window.location.reload();
+  });
+  if (!account.isStillSignedIn()) return;
+
+  try {
+    game = start3D({ account, store, initialSave: save });
+    window.__madar = game; // للتشخيص
+    store.flush();
+    if (cloud !== 'ok') {
+      setTimeout(() => toast('⚠️ الحفظ السحابي مش متاح دلوقتي — تقدّمك محفوظ على الجهاز ده بس'), 2000);
+    }
+  } catch (e) {
+    console.error(e);
+    const nogl = $('nogl');
+    if (nogl) nogl.hidden = false;
+    hideLoader();
+  }
+}
+
+boot();
