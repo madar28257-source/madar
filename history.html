@@ -2,7 +2,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Readex+Pro&display=swap" rel="stylesheet">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <style>body{margin:0;background:#081229;color:#f4ecd8;font-family:'Readex Pro',sans-serif;line-height:1.7}header,nav,main{max-width:900px;margin:auto;padding:8px 14px}h1,h2{font-family:Amiri,serif;color:#e0bd5a;margin:4px 0}a{color:#e0bd5a}button{font:inherit;color:inherit;background:#13234a;border:1px solid #e0bd5a66;border-radius:8px;padding:6px 14px;margin:3px;cursor:pointer}button.on{background:#e0bd5a;color:#081229}button:disabled{opacity:.4}#view{height:52vh;border:1px solid #e0bd5a44;border-radius:140px 140px 12px 12px;overflow:hidden}li{margin-bottom:10px;border-inline-start:2px solid #e0bd5a;padding-inline-start:10px;list-style:none}ol{padding:0}small{opacity:.7}.v{height:52vh;border:1px solid #e0bd5a44;border-radius:12px;overflow:hidden}progress{width:100%;accent-color:#e0bd5a}</style></head><body>
-<header><a href="../dashboard.html">رجوع</a><h1>معمل التاريخ</h1></header>
+<header><a href="dashboard.html">رجوع</a><h1>معمل التاريخ</h1></header>
 <nav id="tabs"><button data-t="world" class="on">عالم الحضارات</button><button data-t="time">آلة الزمن</button><button data-t="quiz">تحدي الترتيب</button><button data-t="map">الخريطة</button><button data-t="lab">معمل الآثار</button><button data-t="missions">المهمات</button></nav>
 <main><section id="world"><div id="civs"></div><div id="view"></div><div id="info" aria-live="polite"></div><small>المجسمات توضيحية وليست إعادة بناء أثرية دقيقة. اسحب للدوران وقرّب للتكبير.</small></section>
 <section id="time" hidden><ol id="line"></ol></section>
@@ -16,7 +16,7 @@ let n=0;function quiz(){n=0;$('#msg').textContent='';$('#cards').innerHTML='';[.
 function done(){mark('order');$('#msg').textContent='حصلت على وسام المؤرخ';const b=document.createElement('button');b.textContent='العب مرة أخرى';b.onclick=quiz;$('#msg').append(b)}
 quiz();
 </script>
-<script src="history-progress.js"></script>
+<script src="js/history-progress.js"></script>
 <script type="module">
 const info=document.querySelector('#info'),view=document.querySelector('#view');
 try{
@@ -42,4 +42,4 @@ show('مصر القديمة');
 new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;if(!w)return;R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix()}).observe(view);
 R.setAnimationLoop(()=>{O.update();if(view.clientWidth)R.render(S,C)});
 }catch(e){info.textContent='تعذر تشغيل العرض ثلاثي الأبعاد. تأكد من الإنترنت ودعم WebGL ثم أعد تحميل الصفحة.'}
-</script><script type="module" src="history-3d.js"></script></body></html>
+</script><script type="module" src="js/history-3d.js"></script></body></html>
