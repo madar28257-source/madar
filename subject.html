@@ -128,7 +128,9 @@
           
           // لما يدوس عليه، ننقله لصفحة المعمل ونبعت اسم المادة في الرابط
           labBtn.onclick = () => {
-            window.location.href = `lab.html?subject=${encodeURIComponent(subjectName)}`;
+            const page = ["التاريخ", "الدراسات الاجتماعية"].includes(subjectName) ? "labs/history.html"
+              : ["الكيمياء", "العلوم المتكاملة", "العلوم"].includes(subjectName) ? "lab.html" : "labs/soon.html";
+            window.location.href = `${page}?subject=${encodeURIComponent(subjectName)}`;
           };
         }
 
