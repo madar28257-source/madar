@@ -1,0 +1,45 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>معمل التاريخ — MADAR</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Readex+Pro&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<style>body{margin:0;background:#081229;color:#f4ecd8;font-family:'Readex Pro',sans-serif;line-height:1.7}header,nav,main{max-width:900px;margin:auto;padding:8px 14px}h1,h2{font-family:Amiri,serif;color:#e0bd5a;margin:4px 0}a{color:#e0bd5a}button{font:inherit;color:inherit;background:#13234a;border:1px solid #e0bd5a66;border-radius:8px;padding:6px 14px;margin:3px;cursor:pointer}button.on{background:#e0bd5a;color:#081229}button:disabled{opacity:.4}#view{height:52vh;border:1px solid #e0bd5a44;border-radius:140px 140px 12px 12px;overflow:hidden}li{margin-bottom:10px;border-inline-start:2px solid #e0bd5a;padding-inline-start:10px;list-style:none}ol{padding:0}small{opacity:.7}.v{height:52vh;border:1px solid #e0bd5a44;border-radius:12px;overflow:hidden}progress{width:100%;accent-color:#e0bd5a}</style></head><body>
+<header><a href="../dashboard.html">رجوع</a><h1>معمل التاريخ</h1></header>
+<nav id="tabs"><button data-t="world" class="on">عالم الحضارات</button><button data-t="time">آلة الزمن</button><button data-t="quiz">تحدي الترتيب</button><button data-t="map">الخريطة</button><button data-t="lab">معمل الآثار</button><button data-t="missions">المهمات</button></nav>
+<main><section id="world"><div id="civs"></div><div id="view"></div><div id="info" aria-live="polite"></div><small>المجسمات توضيحية وليست إعادة بناء أثرية دقيقة. اسحب للدوران وقرّب للتكبير.</small></section>
+<section id="time" hidden><ol id="line"></ol></section>
+<section id="quiz" hidden><p>اختر الأحداث من الأقدم إلى الأحدث.</p><div id="cards"></div><p id="msg" aria-live="polite"></p></section><section id="map" hidden><div id="periods"></div><div id="mview" class="v"></div><div id="places"></div><p id="pinfo" aria-live="polite"></p><small>السواحل من Natural Earth، ولم تُرسم حدود سياسية.</small></section><section id="lab" hidden><div id="arts"></div><div id="aview" class="v"></div><div id="ainfo" aria-live="polite"></div><small>نماذج توضيحية وليست نسخًا مطابقة.</small></section><section id="missions" hidden><p>أكمل ٣ مهمات لتفتح منارة الإسكندرية. التقدم محفوظ على هذا الجهاز.</p><ol id="mlist"></ol><h2>أسئلة الفهم</h2><div id="think"></div></section></main>
+<script>
+const $=s=>document.querySelector(s);
+const E=[['توحيد مصر العليا والسفلى','نحو 3100 ق.م','بداية عصر الأسرات، ونتج عنه قيام دولة مركزية.'],['بناء الهرم الأكبر','نحو 2560 ق.م','مقبرة للملك خوفو من الأسرة الرابعة، ويدل على قوة تنظيم الدولة.'],['أول دورة أولمبية مسجلة','776 ق.م','مهرجان ديني ورياضي في أوليمبيا جمع المدن اليونانية.'],['بدء بناء البارثينون','447 ق.م','معبد للإلهة أثينا، بُني في عهد بريكليس بعد الحروب الفارسية.'],['أغسطس أول إمبراطور','27 ق.م','بعد حروب أهلية أنهكت الجمهورية، ونتج عنه قيام الإمبراطورية الرومانية.'],['افتتاح الكولوسيوم','80 م','مدرج للعروض العامة في روما، افتتح في عهد تيتوس.']];
+$('#line').innerHTML=E.map(e=>`<li><h2>${e[0]}</h2>${e[1]}<br>${e[2]}</li>`).join('')+'<small>للمراجعة: المتحف البريطاني ومركز التراث العالمي لليونسكو. طابق المحتوى مع كتاب صفك.</small>';
+$('#tabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;for(const b of $('#tabs').children)b.classList.toggle('on',b===e.target);for(const s of document.querySelectorAll('section'))s.hidden=s.id!==t};
+let n=0;function quiz(){n=0;$('#msg').textContent='';$('#cards').innerHTML='';[...E.keys()].sort(()=>Math.random()-.5).forEach(i=>{const b=document.createElement('button');b.textContent=E[i][0];b.onclick=()=>{if(i!==n){$('#msg').textContent='ليس هذا التالي، راجع آلة الزمن.';return}b.disabled=true;$('#msg').textContent='صحيح: '+E[i][1];if(++n===E.length){try{localStorage.madarHistoryBadge=1}catch{}done()}};$('#cards').append(b)})}
+function done(){mark('order');$('#msg').textContent='حصلت على وسام المؤرخ';const b=document.createElement('button');b.textContent='العب مرة أخرى';b.onclick=quiz;$('#msg').append(b)}
+quiz();
+</script>
+<script src="history-progress.js"></script>
+<script type="module">
+const info=document.querySelector('#info'),view=document.querySelector('#view');
+try{
+const T=await import('three'),{OrbitControls}=await import('three/addons/controls/OrbitControls.js');
+const R=new T.WebGLRenderer({antialias:true});view.append(R.domElement);R.shadowMap.enabled=true;
+const S=new T.Scene();S.background=new T.Color('#0d1d40');
+const C=new T.PerspectiveCamera(45,1,.1,100);C.position.set(9,6,11);
+const O=new OrbitControls(C,R.domElement);O.target.y=1.5;O.maxPolarAngle=1.5;O.minDistance=5;O.maxDistance=25;
+const sun=new T.DirectionalLight('#ffe0a8',2.5);sun.position.set(6,10,4);sun.castShadow=true;S.add(sun,new T.HemisphereLight('#9db4ff','#4a3418',1.2));
+let g;const M=c=>new T.MeshStandardMaterial({color:c,roughness:.85,flatShading:true});
+const add=(geo,c,x=0,y=0,z=0)=>{const m=new T.Mesh(geo,M(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;g.add(m);return m};
+const box=(w,h,d,c,x,y,z)=>add(new T.BoxGeometry(w,h,d),c,x,y,z),cyl=(a,b,h,c,x,y,z,s=16)=>add(new T.CylinderGeometry(a,b,h,s),c,x,y,z);
+const civs={
+'مصر القديمة':['#b9904f',()=>{for(const[s,x,z]of[[4,0,0],[2.8,-5,-3],[1.8,4,3]])for(let i=0;i<12;i++){const w=s*(1-i/12)*1.6;box(w,s/12,w,i%2?'#d8b36a':'#cda45a',x,(i+.5)*s/12,z)}box(2,.05,30,'#2c6f8f',7,.03,0)},'الهرم الأكبر','الدولة القديمة، الأسرة الرابعة. مقبرة ملكية من الحجر الجيري والجرانيت.'],
+'اليونان القديمة':['#7d8657',()=>{for(let i=0;i<3;i++)box(8-i*.4,.25,5-i*.4,'#d9d4c5',0,.12+i*.25,0);for(let x=-3;x<=3;x++)for(const z of[-1.8,1.8])cyl(.22,.28,2.6,'#eee9dc',x,2.05,z);box(7,.45,4.3,'#ded8c8',0,3.55,0);const r=cyl(1,1,7,'#b7654a',0,4.1,0,3);r.rotation.z=Math.PI/2;r.scale.set(.6,1,2.2)},'البارثينون','القرن الخامس ق.م. معبد لأثينا على الأكروبوليس، من الرخام.'],
+'روما القديمة':['#8a7a5c',()=>{for(let l=0;l<3;l++){for(let i=0;i<32;i++){const a=i/32*Math.PI*2;const p=box(.28,1,.5,'#d6c3a0',Math.cos(a)*4,.5+l*1.2,Math.sin(a)*3.2);p.rotation.y=-a}const t=add(new T.TorusGeometry(4,.18,6,64),'#c4ad85',0,1.1+l*1.2,0);t.rotation.x=Math.PI/2;t.scale.y=.8}},'الكولوسيوم','القرن الأول الميلادي. مدرج للعروض العامة، من الترافرتين والتوف والخرسانة.'],
+'منارة الإسكندرية':['#b9a06a',()=>{box(3,3,3,'#e6dcc3',0,1.5,0);cyl(1,1.1,2.2,'#d5c7a4',0,4.1,0,8);cyl(.6,.65,1.4,'#e6dcc3',0,5.9,0);add(new T.SphereGeometry(.35),'#ffc94d',0,6.9,0)},'منارة الإسكندرية','من عجائب العالم القديم، بُنيت في العصر البطلمي نحو 280 ق.م. شكلها هنا تخيلي.']};
+const bar=document.querySelector('#civs');
+function show(k){mark('c:'+k);const[ground,build,name,text]=civs[k];if(g){S.remove(g);g.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})}g=new T.Group();S.add(g);cyl(12,12,.2,ground,0,-.1,0,64);build();info.innerHTML=`<h2>${name}</h2>${text}`;for(const b of bar.children)b.classList.toggle('on',b.textContent===k)}
+for(const k in civs){const b=document.createElement('button');b.textContent=k;b.onclick=()=>show(k);bar.append(b)}
+const lock=()=>bar.lastChild.disabled=badges()<3;lock();addEventListener('progress',lock);
+show('مصر القديمة');
+new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;if(!w)return;R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix()}).observe(view);
+R.setAnimationLoop(()=>{O.update();if(view.clientWidth)R.render(S,C)});
+}catch(e){info.textContent='تعذر تشغيل العرض ثلاثي الأبعاد. تأكد من الإنترنت ودعم WebGL ثم أعد تحميل الصفحة.'}
+</script><script type="module" src="history-3d.js"></script></body></html>
