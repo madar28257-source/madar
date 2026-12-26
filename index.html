@@ -98,6 +98,7 @@
             <input type="password" id="password" required placeholder="••••••••">
             <span class="toggle" id="toggle-pass">👁️</span>
           </div>
+          <a href="#" id="forgot" style="display:inline-block;margin-top:8px;font-size:13px;color:#22d3ee">نسيت كلمة السر؟</a>
         </div>
         <button type="submit" class="btn-submit" id="login-btn"><span id="btn-text">دخول للمنصة 🚀</span><div class="spinner" id="btn-spinner"></div></button>
       </form>
@@ -108,8 +109,9 @@
   </main>
 
   <script type="module">
-    import { auth } from "./firebase.js";
-    import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+    import { auth, db } from "./firebase.js";
+    import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+    import { signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 
     const canvas = document.getElementById('bg-canvas');
     const ctx = canvas.getContext('2d');
@@ -147,6 +149,15 @@
       document.getElementById('toggle-pass').textContent=isPass?'🙈':'👁️';
     };
 
+    document.getElementById('forgot').onclick = async e => {
+      e.preventDefault();
+      const mail = document.getElementById('email').value.trim();
+      const show = (icon, title) => Swal.fire({ icon, title, background: '#12121f', color: '#fff' });
+      if (!mail) return show('info', 'اكتب إيميلك الأول');
+      try { await sendPasswordResetEmail(auth, mail); show('success', 'لو الإيميل متسجّل، هتوصلك رسالة تغيير كلمة السر'); }
+      catch { show('error', 'معرفناش نبعت الرسالة. راجع الإيميل والنت'); }
+    };
+
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = document.getElementById('email').value;
@@ -159,6 +170,7 @@
 
       try {
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
+        if (!(await getDoc(doc(db, "users", userCredential.user.uid))).exists()) { await signOut(auth); throw { madar: "الحساب ده اتمسح من المنصة. تواصل مع المعلم." }; }
         const studentName = userCredential.user.displayName || "طالب";
         
         Swal.fire({ 
@@ -170,7 +182,7 @@
         }).then(() => { window.location.href = "dashboard.html"; });
 
       } catch (error) {
-        Swal.fire({ icon: 'error', title: 'عفواً', text: 'إيميل أو كلمة مرور غير صحيحة', background: '#12121f', color: '#fff' });
+        Swal.fire({ icon: 'error', title: 'عفواً', text: error.madar || 'إيميل أو كلمة مرور غير صحيحة', background: '#12121f', color: '#fff' });
         btn.disabled = false;
         document.getElementById('btn-text').textContent = "دخول للمنصة 🚀";
         document.getElementById('btn-spinner').style.display='none';

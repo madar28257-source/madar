@@ -257,6 +257,7 @@
 
         try {
           const userDoc = await getDoc(doc(db, "users", user.uid));
+          if (!userDoc.exists()) { await signOut(auth); window.location.href = "index.html"; return; }
           if (userDoc.exists()) {
             currentUserData = userDoc.data();
             

@@ -153,6 +153,8 @@
         const studentResults = {};
         resultsSnapshot.forEach(doc => { studentResults[doc.data().examId] = true; });
         container.innerHTML = '';
+        const locked = new Set(), pending = new Set();
+        [...examsArray].reverse().forEach(x => { if (!studentResults[x.id]) { if (pending.has(x.subject)) locked.add(x.id); pending.add(x.subject); } });
         if (examsArray.length === 0) {
           container.innerHTML = `<div class="glass-panel" style="text-align: center; padding: 40px;"><h3 style="color: var(--text-muted);">لا توجد امتحانات مجدولة حالياً 😅</h3></div>`;
           return;
@@ -165,9 +167,9 @@
           const card = document.createElement('div'); card.className = "schedule-card";
           card.innerHTML = `
             <div class="schedule-dot"></div>
-            <div class="schedule-date"><div class="day">${day}</div><div class="month">${month}</div></div>
+            <div class="schedule-date"><div class="month">أُضيف</div><div class="day">${day}</div><div class="month">${month}</div></div>
             <div class="schedule-info"><span class="subject-badge">${exam.subject}</span><h3>${exam.title}</h3><div class="schedule-meta"><span>⏱️ المدة: ${exam.duration} دقيقة</span><span>⭐ الدرجة: ${exam.totalMarks}</span><span>📝 الأسئلة: ${exam.questions.length}</span></div></div>
-            ${isSolved ? `<div class="btn-done">تم التسليم ✅</div>` : `<a href="exam.html?examId=${exam.id}&name=${encodeURIComponent(exam.subject)}" class="btn-start-schedule">دخول الاختبار</a>`}
+            ${isSolved ? `<div class="btn-done">تم التسليم ✅</div>` : locked.has(exam.id) ? `<div class="btn-done">🔒 حل اللي قبله الأول</div>` : `<a href="exam.html?examId=${exam.id}&name=${encodeURIComponent(exam.subject)}" class="btn-start-schedule">دخول الاختبار</a>`}
           `;
           container.appendChild(card);
         });

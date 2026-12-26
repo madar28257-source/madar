@@ -53,6 +53,7 @@ function createPeerId() {
   return `p_${Array.from(bytes, (b) => (b % 36).toString(36)).join('')}`;
 }
 
+function cash(v) { return v > 0 ? formatPriceText(v) : '0$'; }
 function formatPriceText(amount) {
   const num = Number(amount) || 0;
   if (num <= 0) return 'مجاني (0$)';
@@ -697,7 +698,7 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
     .rblx-msg b { color: #7dd3fc; margin-left: 4px; }
     #roblox-chat-form { display: flex; gap: 4px; }
     #roblox-chat-input {
-      flex: 1; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
+      flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
       background: rgba(15,23,42,0.88); color: #fff; font-size: 12px; outline: none;
     }
     #roblox-chat-send {
@@ -1631,8 +1632,8 @@ export function createTycoonSystem({
   function refreshHud() {
     const part = getCurrentPart();
     if (partBadge) partBadge.textContent = `P${part.partNumber}${rebirthCount > 0 ? `·R${rebirthCount}` : ''}`;
-    if (moneyText) moneyText.textContent = formatPriceText(money);
-    if (rateText) rateText.textContent = `(+${formatPriceText(incomePerSec)}/ث)`;
+    if (moneyText) moneyText.textContent = cash(money);
+    if (rateText) rateText.textContent = `(+${cash(incomePerSec)}/ث)`;
     updateRebirthButtonState();
   }
 
@@ -1659,17 +1660,17 @@ export function createTycoonSystem({
       .sort((a, b) => (b.money || 0) - (a.money || 0));
 
     if (entries[0] && firstNameEl) firstNameEl.textContent = entries[0].name;
-    if (entries[0] && firstMoneyEl) firstMoneyEl.textContent = formatPriceText(entries[0].money);
+    if (entries[0] && firstMoneyEl) firstMoneyEl.textContent = cash(entries[0].money);
 
     const myIdx = entries.findIndex((e) => e.isMe);
     if (myPosEl) myPosEl.textContent = `#${myIdx >= 0 ? myIdx + 1 : 1}`;
-    if (myMoneyEl) myMoneyEl.textContent = formatPriceText(money);
+    if (myMoneyEl) myMoneyEl.textContent = cash(money);
 
     if (listEl) {
       listEl.innerHTML = entries
         .map(
           (row, idx) =>
-            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${escapeHtml(row.name)}</span><span>${formatPriceText(row.money)}</span></div>`
+            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${escapeHtml(row.name)}</span><span>${cash(row.money)}</span></div>`
         )
         .join('');
     }
@@ -1741,7 +1742,7 @@ export function createTycoonSystem({
   function showNeedMoney(cost, label) {
     if (buyCooldown > 0) return;
     buyCooldown = 1.4;
-    onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${formatPriceText(money)})`);
+    onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${cash(money)})`);
   }
 
   let worldGroup = new THREE.Group();

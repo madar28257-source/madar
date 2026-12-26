@@ -6,7 +6,7 @@
     // المعمل الكيميائي للعلوم فقط
     const s = new URLSearchParams(location.search).get('subject');
     if (s && !["الكيمياء","العلوم المتكاملة","العلوم"].includes(s))
-      location.replace((["التاريخ","الدراسات الاجتماعية"].includes(s) ? "history.html" : "soon.html") + location.search);
+      location.replace((["التاريخ","الدراسات الاجتماعية"].includes(s) ? "labs/history.html" : "labs/soon.html") + location.search);
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>تايكون المعمل الكيميائي — MADAR</title>
@@ -65,6 +65,7 @@
       z-index: 65;
       display: flex;
       flex-wrap: wrap;
+      max-width: calc(100% - 290px);
       gap: 8px;
       align-items: center;
       pointer-events: auto;
@@ -473,4 +474,4 @@
     });
   </script>
 </body>
-</html>
+</html>

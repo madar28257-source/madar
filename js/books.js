@@ -36,7 +36,7 @@ onAuthStateChanged(auth, async (user) => {
         }
 
         // 🔥 جلب الكتب الخاصة بسنة الطالب دي بس
-        loadBooks(userData.gradeLevel);
+        loadBooks(userData.gradeLevel, userData);
 
       } else {
         // لو مفيش بيانات (حساب قديم)، نجيب كل الكتب كاحتياطي
@@ -78,7 +78,7 @@ document.getElementById("logout-btn").addEventListener("click", (e) => {
 });
 
 // 4. دالة جلب الكتب من الفايربيز (مفلترة بالسنة)
-async function loadBooks(gradeLevel) {
+async function loadBooks(gradeLevel, me = {}) {
   try {
     const booksRef = collection(db, "books");
     let booksQuery;
@@ -105,6 +105,8 @@ async function loadBooks(gradeLevel) {
 
     snapshot.forEach((doc) => {
       const book = doc.data();
+      // تانية ثانوي: كل طالب يشوف شعبته بس
+      if (gradeLevel === "2-sec" && book.system && (book.system !== me.system || (book.system === "baccalaureate" && book.track !== me.track))) return;
       
       const card = document.createElement('div');
       card.className = 'book-card';
@@ -124,6 +126,7 @@ async function loadBooks(gradeLevel) {
       `;
       booksContainer.appendChild(card);
     });
+    if (!booksContainer.children.length) booksContainer.innerHTML = '<div class="loading-state"><h3>لا توجد كتب لشعبتك حالياً</h3></div>';
 
   } catch (error) {
     console.error("Error loading books:", error);
