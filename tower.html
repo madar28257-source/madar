@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>برج المعرفة — منصة MADAR</title>
+  
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="css/tower.css">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body>
+
+  <div class="stars-bg"></div>
+  <div class="bg-orbs"></div>
+
+  <nav class="navbar" style="background: rgba(11, 12, 16, 0.7); backdrop-filter: blur(16px); padding: 15px 40px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--glass-border); position: sticky; top: 0; z-index: 100;">
+    <div class="logo" style="font-size: 1.5rem; font-weight: 900; color: #fff;">🏰 برج المعرفة</div>
+    <a href="dashboard.html" style="color: var(--text-muted); text-decoration: none; font-weight: 700; border: 1px solid var(--glass-border); padding: 8px 15px; border-radius: 8px;">← رجوع للرئيسية</a>
+  </nav>
+
+  <!-- حاوية البرج -->
+  <main class="tower-container" id="tower-container">
+    <!-- الطوابق هتترسم هنا بالجافاسكريبت -->
+  </main>
+
+  <script type="module">
+    import { auth, db } from "./firebase.js";
+    import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+    import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+
+    const towerContainer = document.getElementById('tower-container');
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) { window.location.href = "index.html"; return; }
+
+      try {
+        const userDoc = await getDoc(doc(db, "users", user.uid));
+        let userLevel = 1;
+        
+        if (userDoc.exists()) {
+            userLevel = userDoc.data().level || 1;
+        }
+
+        // 🎨 تحديد الثيم بناءً على الليفل
+        applyTheme(userLevel);
+
+        // بنرسم طوابق كفاية (أكتر من الليفل الحالي بـ 10 طوابق)
+        const maxLevels = userLevel + 10; 
+
+        // بنرسم البرج من فوق لتحت
+        for (let i = maxLevels; i >= 1; i--) {
+            createTowerLevel(i, userLevel);
+        }
+
+        // سكرول تلقائي للطابق الحالي
+        setTimeout(() => {
+            const currentLevelNode = document.querySelector('.tower-level.current');
+            if (currentLevelNode) {
+                currentLevelNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }, 500);
+
+      } catch (error) {
+        console.error("Error:", error);
+      }
+    });
+
+    // 🔥 دالة تحديد شكل البرج حسب التقسيمة الجديدة
+    function applyTheme(level) {
+        if (level >= 1 && level <= 10) {
+            document.body.className = "theme-stone"; // البداية
+        } else if (level >= 11 && level <= 20) {
+            document.body.className = "theme-neon"; // الغابة
+        } else if (level >= 21 && level <= 35) {
+            document.body.className = "theme-gold"; // ذهبي
+        } else {
+            document.body.className = "theme-demon"; // أحمر شيطاني (36 لحد 100 وما لا نهاية)
+        }
+    }
+
+    function createTowerLevel(levelNum, currentLevel) {
+        const div = document.createElement('div');
+        div.className = 'tower-level';
+        
+        let status = '';
+        let icon = '';
+        let title = '';
+        let desc = '';
+        let isBoss = (levelNum % 5 === 0); // 👹 طوابق الزعماء (5, 10, 15, 20, 25...) شغالة زي ما هي
+
+        if (levelNum < currentLevel) {
+            status = 'completed';
+            icon = `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+            title = 'مكتمل';
+            desc = 'لقد اجتزت هذا الطابق بنجاح!';
+        } else if (levelNum === currentLevel) {
+            status = 'current';
+            icon = `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 22h20L12 2z"></path></svg>`;
+            title = 'أنت هنا!';
+            desc = 'ذاكر وحل الامتحانات للوصول للطابق التالي.';
+        } else {
+            status = 'locked';
+            icon = `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
+            title = 'مقفول';
+            desc = 'أكمل الطوابق السابقة للوصول هنا.';
+        }
+
+        // لو ده طابق زعيم، هنغير شكله
+        if (isBoss) {
+            div.classList.add('boss-level');
+            icon = `<span class="boss-icon">👹</span>`;
+            if (status === 'completed') {
+                title = 'الزعيم مهزوم!';
+                desc = 'لقد هزمت هذا الزعيم الشامل بنجاح.';
+            } else if (status === 'current') {
+                title = 'معركة الزعيم!';
+                desc = 'يجب عليك حل الامتحان الشامل للانتقال للطابق التالي.';
+            } else {
+                title = 'زعيم مقفول';
+                desc = 'أكمل الطوابق للوصول لمعركة الزعيم.';
+            }
+        }
+
+        div.classList.add(status);
+        
+        div.innerHTML = `
+            ${levelNum === currentLevel ? '<div class="hero-marker">🦸‍♂️</div>' : ''}
+            <div class="level-node" onclick="handleLevelClick(${levelNum}, ${isBoss}, '${status}')">
+                ${isBoss ? icon : icon}
+                ${!isBoss ? `<span class="level-number">${levelNum}</span>` : ''}
+            </div>
+            <div class="level-details">
+                <h4>الطابق ${levelNum}: ${title}</h4>
+                <p>${desc}</p>
+            </div>
+        `;
+        
+        towerContainer.appendChild(div);
+    }
+
+    // دالة لما الطالب يدوس على طابق
+    window.handleLevelClick = (level, isBoss, status) => {
+        if (isBoss) {
+            Swal.fire({
+                title: '👹 معركة الزعيم!',
+                text: 'هذا الطابق يحتوي على امتحان شامل. اذهب إلى صفحة المواد وحل الامتحانات الشاملة لتتمكن من تجاوز هذا الطابق!',
+                icon: 'warning',
+                background: '#12121f',
+                color: '#fff',
+                confirmButtonColor: '#ef4444',
+                confirmButtonText: 'تمام، سأذهب للمواد',
+                showCancelButton: true,
+                cancelButtonText: 'إلغاء'
+            });
+        } else if (status === 'locked') {
+            Swal.fire({ icon: 'lock', title: 'مقفول', text: 'لازم تخلص الطوابق اللي قبل كده الأول.', background: '#12121f', color: '#fff', confirmButtonColor: '#7c3aed' });
+        }
+    }
+  </script>
+</body>
+</html>
