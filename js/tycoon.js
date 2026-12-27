@@ -10,12 +10,11 @@ import {
   CHEMICAL_CODEX_NOTES,
   REBIRTH_TIERS,
   OUTFIT_SHOP_ITEMS,
-} from './tycoon-data.js?v=20261223a';
-import { createLeaderboard, formatMoney } from './leaderboard.js?v=20261223a';
-import { createVoiceChat } from './voice-room.js?v=20261223a';
+} from './tycoon-data.js?v=20261219c';
+import { createLeaderboard, formatMoney } from './leaderboard.js?v=20261219c';
 
 // رقم الإصدار: بيظهر في نافذة العالم عشان تتأكدوا إنكم على نفس النسخة
-const TYCOON_BUILD = '20261223a';
+const TYCOON_BUILD = '20261219c';
 const WORLD_CHOICE_KEY = 'madar_tycoon_world_v1';
 const WORLD_LIST_SIZE = 6;
 const isValidWorldId = (id) => typeof id === 'string' && /^(world_\d{1,2}|room_[A-Z0-9]{3,8})$/.test(id);
@@ -25,6 +24,7 @@ const BELT_BASE_X = 3.2;
 const BELT_BASE_Z = -1.2;
 const BELT_LENGTH = 5.4;
 const BELT_HALF_LEN = BELT_LENGTH / 2;
+const SAVE_STORAGE_KEY = 'madar_tycoon_save_v1';
 // layout 3 = الدور فيه: 6 آلات + (إضاءة/رفوف/طاولة تجارب) + السور + [شارع/زرع/عربية في الدور الرابع] + [الدرع في الخامس] + السلم
 // layout 2 = 6 آلات + السور + السلم، و layout 1 = النسخة الأولى (فيها بالطو وشاحنة وكأس)
 const SAVE_LAYOUT_VERSION = 3;
@@ -43,17 +43,22 @@ const FIREBASE_DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 const WORLD_MAX_PLAYERS = Math.min(10, Number(WORLD_CAPACITY) || 10);
 const STALE_PLAYER_MS = 20000;
 const PURGE_STALE_MS = 120000; // اللاعب اللي مفيش منه نبضة دقيقتين بيتمسح من الداتابيز
-const HEARTBEAT_MS = 1800;
-const CLOUD_SAVE_MS = 10000;
-// Peer ID = هوية "الاتصال" الحالي بس (جديد مع كل فتحة صفحة)، وهوية "الحساب" هي Firebase UID.
-// كده حسابين أو تبويبين على نفس المتصفح مابيتلخبطوش في بعض.
-function createPeerId() {
-  const bytes = new Uint8Array(10);
-  crypto.getRandomValues(bytes);
-  return `p_${Array.from(bytes, (b) => (b % 36).toString(36)).join('')}`;
+const PEER_ID_KEY = 'madar_tycoon_peer_v1';
+function getStablePeerId() {
+  // نفس الـ id في كل فتحة للمتصفح، فمتتكوّنش عقدة جديدة في الداتابيز مع كل Refresh
+  try {
+    let id = localStorage.getItem(PEER_ID_KEY);
+    if (!id || !/^p_[a-z0-9]{8}$/.test(id)) {
+      id = `p_${(Math.random().toString(36).slice(2) + '00000000').slice(0, 8)}`;
+      localStorage.setItem(PEER_ID_KEY, id);
+    }
+    return id;
+  } catch (_) {
+    return `p_${(Math.random().toString(36).slice(2) + '00000000').slice(0, 8)}`;
+  }
 }
+const peerId = getStablePeerId();
 
-function cash(v) { return v > 0 ? formatPriceText(v) : '0$'; }
 function formatPriceText(amount) {
   const num = Number(amount) || 0;
   if (num <= 0) return 'مجاني (0$)';
@@ -483,197 +488,39 @@ function createRemotePlayerAvatar(nameText = 'لاعب', outfitHex = 0x38bdf8, c
 }
 
 // مجسم مبسط لمصنع اللاعب التاني في أرضه
-// ===== قطع الأراضي: كل لاعب ليه رقم (slot)، وكل واحد بيشوف بيوت التانيين بالنسبة لقطعته =====
-const PLOT_SPACING_X = 36;
-const PLOT_SPACING_Z = 64;
-const PLOT_COLUMNS = [0, 1, -1, 2, -2];
-
-function plotPosition(slot) {
-  const s = Math.max(0, Math.min(WORLD_MAX_PLAYERS - 1, Number(slot) | 0));
-  return { x: PLOT_COLUMNS[s % PLOT_COLUMNS.length] * PLOT_SPACING_X, z: Math.floor(s / PLOT_COLUMNS.length) * PLOT_SPACING_Z };
-}
-
-function lowestFreeSlot(used) {
-  for (let i = 0; i < WORLD_MAX_PLAYERS; i++) {
-    if (!used.has(i)) return i;
-  }
-  return 0;
-}
-
-// توزيع ثابت لقطع الأراضي: كل الأجهزة بتوصل لنفس النتيجة من نفس البيانات، ومستحيل بيتين فوق بعض
-function assignSlots(list) {
-  const used = new Set();
-  const out = new Map();
-  const order = [...list].sort((a, b) => (a.joinedAt || Infinity) - (b.joinedAt || Infinity) || (a.id < b.id ? -1 : 1));
-  for (const p of order) {
-    const wanted = Number.isInteger(p.slot) && p.slot >= 0 && p.slot < WORLD_MAX_PLAYERS && !used.has(p.slot);
-    const slot = wanted ? p.slot : lowestFreeSlot(used);
-    used.add(slot);
-    out.set(p.id, slot);
-  }
-  return out;
-}
-
-// Firebase ممكن يرجّع المصفوفة كـ object مفاتيحه أرقام، فبنقبل الشكلين
-function normalizeSteps(v) {
-  if (!v || typeof v !== 'object') return null;
-  const out = [];
-  for (let i = 0; i < 5; i++) out.push(Math.max(0, Math.min(30, Number(v[i]) || 0)));
-  return out;
-}
-
-const HOUSE_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
-const HOUSE_SPHERE_GEO = new THREE.SphereGeometry(1, 10, 8);
-const HOUSE_CONE_GEO = new THREE.ConeGeometry(1, 1, 8);
-const HOUSE_SOLID_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
-const HOUSE_GLASS_MAT = new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.26, roughness: 0.1, metalness: 0.15 });
-const HOUSE_GLOW_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, emissive: 0xfff1b8, emissiveIntensity: 0.7 });
-
-// بيت اللاعب التاني: نفس الدور والآلات والأثاث والسلالم اللي بناها، بس مجسم خفيف (5 رسمات بس للبيت كله)
-function createRemoteHouse(partIndex, floorSteps, nameText) {
-  const part = PARTS_DATA[Math.max(0, Math.min(PARTS_DATA.length - 1, Number(partIndex) | 0))];
+function createRemoteFactoryPreview(nameText, slotIndex) {
   const group = new THREE.Group();
-  const solid = [];
-  const glass = [];
-  const glowBox = [];
-  const glowSph = [];
-  const cones = [];
-  const put = (list, x, y, z, sx, sy, sz, color) => list.push({ x, y, z, sx, sy, sz, color });
+  const offsetX = (slotIndex % 2 === 0 ? 1 : -1) * 22;
+  const offsetZ = Math.floor(slotIndex / 2) * 16 - 8;
+  group.position.set(offsetX, 0, offsetZ);
 
-  put(solid, 0, -0.03, 0, 16, 0.06, 14, 0x9ca3af); // الساحة
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(11, 0.36, 9),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 })
+  );
+  base.position.y = -0.18;
 
-  for (let i = 0; i < 5; i++) {
-    const fd = part.floors[i];
-    if (!fd) continue;
-    const yb = i * FLOOR_HEIGHT;
-    const idx = Math.max(0, Number(floorSteps?.[i]) || 0);
-    const bought = (k) => idx > k;
-    const beltX = BELT_BASE_X - (i % 2 === 0 ? 0 : 1.1);
-    const palette = FLOOR_PALETTES[i % FLOOR_PALETTES.length];
-    const accent = fd.machines[0]?.color ?? 0x38bdf8;
-
-    put(solid, 0, yb - 0.18, 0, 11, 0.36, 9, i % 2 === 0 ? 0xe2e8f0 : 0xcbd5e1);
-    put(solid, beltX, yb + 0.14, BELT_BASE_Z, 1.16, 0.22, BELT_LENGTH, 0x1e293b);
-    fd.machines.forEach((m, k) => {
-      if (bought(k)) put(solid, beltX, yb + 0.76, BELT_BASE_Z + m.zOffset, 1.34, 1.25, 0.5, m.color);
-    });
-
-    if (bought(6)) {
-      for (const [x, z] of i < 4 ? [[-0.9, -3.6], [-2.4, 3.6]] : [[-0.9, -3.6], [-2.4, 3.6], [-4.6, 0.7]]) {
-        put(solid, x, yb + 0.95, z, 0.08, 1.9, 0.08, 0x334155);
-        put(glowSph, x, yb + 2.05, z, 0.19, 0.19, 0.19, 0xfde68a);
-      }
-      if (i < 4) for (const [x, z] of [[-3.4, -2.0], [-3.4, 1.4], [0.2, 3.0]]) put(glowBox, x, yb + 2.58, z, 1.5, 0.06, 0.5, 0xfff7d6);
-    }
-    if (bought(7)) {
-      for (let u = 0; u < 2; u++) {
-        const zc = -3.1 + u * 2.1;
-        put(solid, -5.13, yb + 1.0, zc, 0.04, 2.0, 1.9, 0x475569);
-        for (const y of [0.05, 0.62, 1.2, 1.78]) put(solid, -4.9, yb + y, zc, 0.5, 0.04, 1.9, 0xe2e8f0);
-        for (let r = 0; r < 3; r++) put(solid, -4.92, yb + 0.3 + r * 0.58, zc, 0.22, 0.3, 1.7, palette[(r + u) % palette.length]);
-      }
-      put(solid, -3.3, yb + 0.375, -3.65, 0.75, 0.75, 0.75, 0xd97706);
-      put(solid, -2.5, yb + 0.375, -3.65, 0.75, 0.75, 0.75, 0x2563eb);
-      put(solid, -2.9, yb + 1.1, -3.65, 0.7, 0.7, 0.7, 0x059669);
-    }
-    if (bought(8)) {
-      put(solid, -3.5, yb + 0.43, 1.0, 0.85, 0.86, 2.7, 0x475569);
-      put(solid, -3.5, yb + 0.89, 1.0, 0.95, 0.06, 2.8, 0xf1f5f9);
-      palette.forEach((c, k) => put(solid, -3.5, yb + 1.04, 0.2 + k * 0.55, 0.16, 0.24, 0.16, c));
-      put(solid, -4.45, yb + 0.45, 2.95, 0.5, 0.9, 0.5, 0x64748b);
-      put(glowSph, -4.45, yb + 1.5, 2.95, 0.14, 0.14, 0.14, accent);
-      for (const [dx, dy, dz] of [[0.4, 0, 0], [-0.25, 0.3, 0.25], [-0.15, -0.3, -0.3]]) put(glowSph, -4.45 + dx, yb + 1.5 + dy, 2.95 + dz, 0.05, 0.05, 0.05, 0xfde047);
-    }
-    if (i === 4 && bought(10)) {
-      put(solid, -0.2, yb + 0.275, -1.3, 0.95, 0.55, 0.95, 0x1e293b);
-      put(solid, -0.2, yb + 0.9, -1.3, 0.12, 0.7, 0.12, 0xfacc15);
-      put(glowSph, -0.2, yb + 1.35, -1.3, 0.34, 0.34, 0.34, 0xfacc15);
-    }
-    if (bought(9)) {
-      put(solid, 0, yb + 1.4, -4.35, 11, 2.8, 0.24, 0x64748b);
-      put(solid, -5.35, yb + 1.4, 0, 0.24, 2.8, 8.8, 0x64748b);
-      put(solid, 5.35, yb + 1.4, -1.075, 0.24, 2.8, 6.65, 0x64748b);
-      put(solid, 5.35, yb + 2.6, 3.225, 0.28, 0.4, 2.15, 0x0f172a);
-      put(solid, 5.35, yb + 1.25, 2.25, 0.26, 2.5, 0.2, 0x0f172a);
-      put(solid, 5.35, yb + 1.25, 4.2, 0.26, 2.5, 0.2, 0x0f172a);
-      if (i === 0) {
-        put(glass, -3.2, yb + 1.4, 4.35, 4.3, 2.8, 0.14, 0xffffff);
-        put(glass, 3.2, yb + 1.4, 4.35, 4.3, 2.8, 0.14, 0xffffff);
-        put(solid, 0, yb + 2.6, 4.35, 2.2, 0.4, 0.16, 0x0f172a);
-      } else {
-        put(glass, 0, yb + 1.4, 4.35, 10.9, 2.8, 0.14, 0xffffff);
-      }
-    }
-    if (i < 4 && idx >= LAYOUT3_FLOOR_LENGTHS[i]) {
-      for (let s = 0; s < 7; s++) {
-        const t = (s + 0.5) / 7;
-        const h1 = (1.5 * (s + 1)) / 7;
-        put(solid, STAIR_FLIGHT1_X, yb + h1 - 0.12, STAIR_Z_START + (STAIR_Z_LANDING - STAIR_Z_START) * t, 1.7, 0.24, 0.72, 0x334155);
-        put(solid, STAIR_FLIGHT2_X, yb + 1.5 + h1 - 0.12, STAIR_Z_LANDING + (STAIR_Z_START - STAIR_Z_LANDING) * t, 1.7, 0.24, 0.72, 0x334155);
-      }
-      put(solid, (STAIR_FLIGHT1_X + STAIR_FLIGHT2_X) / 2, yb + 1.36, STAIR_Z_LANDING - 0.8, 4.4, 0.28, 2.0, 0x475569);
-      put(solid, (STAIR_FLIGHT2_X + 5.2) / 2, yb + FLOOR_HEIGHT - 0.14, 3.2, 4.6, 0.28, 1.9, 0x475569);
-    }
-    if (i === 3) {
-      if (bought(10)) put(solid, 0, 0.03, -27, 5.5, 0.1, 42, 0x334155);
-      if (bought(11)) {
-        let k = 0;
-        for (let z = -10; z > -46; z -= 6.5) {
-          for (const sx of [-1, 1]) {
-            const x = sx * (5.8 + (k % 2) * 1.0);
-            put(solid, x, 0.7, z, 0.4, 1.4, 0.4, 0x78350f);
-            put(cones, x, 2.4, z, 1.15, 2.4, 1.15, k % 2 ? 0x22c55e : 0x15803d);
-            k += 1;
-          }
-        }
-      }
-      if (bought(12)) {
-        put(solid, 0, 1.25, -12, 2.1, 1.5, 3.8, 0xf8fafc);
-        put(solid, 0, 1.08, -14.65, 1.9, 1.15, 1.25, 0x0284c7);
-      }
-    }
-  }
-
-  const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
-  const meshes = [];
-  const make = (geo, mat, list) => {
-    if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((p, i) => {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(p.sx, p.sy, p.sz);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      mesh.setColorAt(i, col.setHex(p.color));
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
-    meshes.push(mesh);
-  };
-  make(HOUSE_BOX_GEO, HOUSE_SOLID_MAT, solid);
-  make(HOUSE_BOX_GEO, HOUSE_GLASS_MAT, glass);
-  make(HOUSE_BOX_GEO, HOUSE_GLOW_MAT, glowBox);
-  make(HOUSE_SPHERE_GEO, HOUSE_GLOW_MAT, glowSph);
-  make(HOUSE_CONE_GEO, HOUSE_SOLID_MAT, cones);
+  const shell = new THREE.Mesh(
+    new THREE.BoxGeometry(10.5, 3, 8.5),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.26,
+      roughness: 0.2,
+    })
+  );
+  shell.position.y = 1.5;
 
   const sign = makeTextSprite(`مصنع ${nameText}`, 'rgba(15, 23, 42, 0.92)', '#fde047');
-  sign.position.set(0, 2.2, 4.75);
-  sign.scale.set(2.6, 0.65, 1);
-  group.add(sign);
-  group.userData.dispose = () => {
-    for (const m of meshes) m.dispose?.();
-    sign.material.map?.dispose?.();
-    sign.material.dispose?.();
-  };
+  sign.position.set(0, 3.8, 0);
+  sign.scale.set(2.8, 0.65, 1);
+
+  group.add(base, shell, sign);
   return group;
 }
 
 // واجهة شات عامة زي روبلكس — موضوعة أسفل اليسار عشان ما تغطيش أسماء الآلات
-function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
+function initWorldChatUI({ getWorldId, getPlayerName, onNet }) {
   if (document.getElementById('roblox-chat-box')) return { sync: async () => {} };
 
   const style = document.createElement('style');
@@ -698,7 +545,7 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
     .rblx-msg b { color: #7dd3fc; margin-left: 4px; }
     #roblox-chat-form { display: flex; gap: 4px; }
     #roblox-chat-input {
-      flex: 1; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
+      flex: 1; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
       background: rgba(15,23,42,0.88); color: #fff; font-size: 12px; outline: none;
     }
     #roblox-chat-send {
@@ -741,11 +588,10 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
     input.value = '';
     const worldId = getWorldId();
     try {
-      const res = await dbFetch(`/worlds/${worldId}/chat.json`, {
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          uid,
           sender: getPlayerName(),
           text,
           ts: { '.sv': 'timestamp' }, // وقت السيرفر
@@ -761,7 +607,7 @@ function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
   async function sync() {
     const worldId = getWorldId();
     try {
-      const res = await dbFetch(`/worlds/${worldId}/chat.json?orderBy=%22%24key%22&limitToLast=25`);
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldId}/chat.json?orderBy=%22%24key%22&limitToLast=25`);
       if (!res.ok) {
         onNet?.('chat-read', false, res.status);
         return;
@@ -800,31 +646,15 @@ export function createTycoonSystem({
   onToast,
   onCoatChange,
   onPartChange,
+  getPlayerName,
   createAvatarBody,
-  account, // { uid, getName, getToken, cachedToken }
-  store, // مخزن حفظ الحساب (tycoon-save.js) بعد load()
-  initialSave = null,
 }) {
-  if (!account?.uid || !store) throw new Error('الحساب مطلوب لتشغيل اللعبة');
-  const uid = account.uid;
-  const peerId = createPeerId();
-  let frozen = false; // الجلسة اتقفلت (خروج/حساب تاني/جهاز تاني): مفيش أي كتابة
-  let worldReady = false; // مانبعتش نبضات قبل ما نحدد العالم
-  let myJoinedAt = 0;
-  let serverOffset = null; // فرق ساعة السيرفر عن الجهاز
-
-  function withAuth(path, token) {
-    return `${FIREBASE_DB_URL}${path}${token ? `${path.includes('?') ? '&' : '?'}auth=${encodeURIComponent(token)}` : ''}`;
-  }
-  async function dbFetch(path, options) {
-    return fetch(withAuth(path, await account.getToken()), options);
-  }
   let partIndex = 0;
   let money = 0;
   let incomePerSec = 0;
   let buyCooldown = 0;
   let saveTimer = 0;
-  let cloudTimer = 0;
+  let netSyncTimer = 0;
   let lbUiTimer = 0;
 
   let coatOwned = false;
@@ -840,7 +670,6 @@ export function createTycoonSystem({
   let activeWorldNumber = 1;
   let activeWorldId = 'world_1';
   let activeWorldLabel = 'عالم #1';
-  let mySlot = 0;
   const remotePeers = new Map();
   const remoteAvatarMeshes = new Map();
   const remoteFactoryMeshes = new Map();
@@ -848,7 +677,7 @@ export function createTycoonSystem({
   function safePlayerName() {
     let n = '';
     try {
-      n = String(account.getName?.() ?? '');
+      n = String(getPlayerName?.() ?? '');
     } catch (_) {}
     n = n.replace(/\s+/g, ' ').trim().slice(0, 24);
     return n || 'لاعب';
@@ -885,19 +714,6 @@ export function createTycoonSystem({
     getWorldId: () => activeWorldId,
     getPlayerName: safePlayerName,
     onNet: markNet,
-    dbFetch,
-    uid,
-  });
-
-  const voice = createVoiceChat({
-    dbUrl: FIREBASE_DB_URL,
-    peerId,
-    uid,
-    getToken: account.getToken,
-    cachedToken: account.cachedToken,
-    getWorldId: () => activeWorldId,
-    getPlayerName: safePlayerName,
-    onToast,
   });
 
   const stageEl = document.getElementById('stage') || document.body;
@@ -963,40 +779,24 @@ export function createTycoonSystem({
     }
   }
 
-  // موقع بيت لاعب تاني بالنسبة لبيتي (كل واحد بيشوف التاني على نفس المسافة والاتجاه المعاكس)
-  function plotOffsetFor(slot) {
-    const me = plotPosition(mySlot);
-    const other = plotPosition(Number.isInteger(slot) ? slot : mySlot === 0 ? 1 : 0);
-    return { x: other.x - me.x, z: other.z - me.z };
-  }
-
-  function disposeHouse(house) {
-    scene.remove(house);
-    house.userData.dispose?.();
-  }
-
   function syncRemoteAvatarsAndFactories() {
     const activeIds = new Set(remotePeers.keys());
+
     for (const [id, item] of remoteAvatarMeshes.entries()) {
       if (!activeIds.has(id)) {
         scene.remove(item.group);
         remoteAvatarMeshes.delete(id);
       }
     }
-    for (const [id, house] of remoteFactoryMeshes.entries()) {
+    for (const [id, factory] of remoteFactoryMeshes.entries()) {
       if (!activeIds.has(id)) {
-        disposeHouse(house);
+        scene.remove(factory);
         remoteFactoryMeshes.delete(id);
       }
     }
 
     for (const [id, peer] of remotePeers.entries()) {
-      const off = plotOffsetFor(peer.slot);
       let avatar = remoteAvatarMeshes.get(id);
-      if (avatar && avatar.name !== peer.name) {
-        scene.remove(avatar.group);
-        avatar = null;
-      }
       if (avatar && !avatar.customBody && createAvatarBody) {
         // الموديل كان لسه بيتحمّل لما اللاعب ظهر: نبدّل الكبسولة بالشخصية الحقيقية
         const body = safeCreateAvatarBody(peer);
@@ -1005,7 +805,6 @@ export function createTycoonSystem({
           const upgraded = createRemotePlayerAvatar(peer.name || 'لاعب', peer.outfitColor || 0x38bdf8, body);
           upgraded.group.position.copy(avatar.group.position);
           upgraded.target = avatar.target;
-          upgraded.name = avatar.name;
           avatar = upgraded;
           scene.add(avatar.group);
           remoteAvatarMeshes.set(id, avatar);
@@ -1013,13 +812,15 @@ export function createTycoonSystem({
       }
       if (!avatar) {
         avatar = createRemotePlayerAvatar(peer.name || 'لاعب', peer.outfitColor || 0x38bdf8, safeCreateAvatarBody(peer));
-        avatar.name = peer.name;
         scene.add(avatar.group);
         remoteAvatarMeshes.set(id, avatar);
       }
       if (peer.pos) {
-        // اللاعب بيتحرك في مصنعه هو، فبنحطه في مكانه بالنسبة لبيته عندي
-        const target = new THREE.Vector3(off.x + (Number(peer.pos.x) || 0), Number(peer.pos.y) || 0, off.z + (Number.isFinite(Number(peer.pos.z)) ? Number(peer.pos.z) : 2.2));
+        const target = new THREE.Vector3(
+          Number(peer.pos.x) || 0,
+          Number(peer.pos.y) || 0,
+          Number(peer.pos.z) || 2.2
+        );
         if (!avatar.target) avatar.group.position.copy(target);
         avatar.target = target;
       }
@@ -1027,95 +828,53 @@ export function createTycoonSystem({
       else if (peer.outfitColor && avatar.bodyMesh) avatar.bodyMesh.material.color.setHex(peer.outfitColor);
       avatar.targetAngle = peer.angle;
 
-      // بيته: بيتبني من الأرقام اللي بيبعتها (الدور والخطوات)، ويتعاد بناؤه لما يتغيّر
-      const key = `${peer.part}|${(peer.fs || []).join(',')}|${peer.name}`;
-      let house = remoteFactoryMeshes.get(id);
-      if (!house || house.userData.key !== key) {
-        if (house) disposeHouse(house);
-        house = createRemoteHouse(peer.part - 1, peer.fs, peer.name || 'لاعب');
-        house.userData.key = key;
-        scene.add(house);
-        remoteFactoryMeshes.set(id, house);
+      let fMesh = remoteFactoryMeshes.get(id);
+      if (!fMesh) {
+        const usedSlots = new Set([...remoteFactoryMeshes.values()].map((f) => f.userData.slotIdx));
+        let slot = 1;
+        while (usedSlots.has(slot)) slot += 1;
+        fMesh = createRemoteFactoryPreview(peer.name || 'لاعب', slot);
+        fMesh.userData.slotIdx = slot;
+        scene.add(fMesh);
+        remoteFactoryMeshes.set(id, fMesh);
       }
-      house.position.set(off.x, 0, off.z);
     }
-  }
-
-  async function claimSlotFor(id) {
-    const info = await fetchWorldPlayers(id);
-    mySlot = lowestFreeSlot(info ? info.usedSlots : new Set());
-  }
-
-  function teleportToPeer(id) {
-    const peer = remotePeers.get(id);
-    if (!peer) {
-      onToast?.('اللاعب ده مش ظاهر دلوقتي');
-      return;
-    }
-    const off = plotOffsetFor(peer.slot);
-    setPlayerPos?.(off.x, 0, off.z + 9);
-    onToast?.(`وصلت لبيت ${peer.name}`);
-  }
-
-  function teleportHome() {
-    setPlayerPos?.(0, 0, 2.2);
-    onToast?.('رجعت لبيتك');
   }
 
   async function sendWorldHeartbeat(pPos) {
-    if (!FIREBASE_DB_URL.startsWith('https://') || frozen) return;
-    const world = activeWorldId;
+    if (!FIREBASE_DB_URL.startsWith('https://')) return;
     const outfit = getOutfitById(equippedOutfitId);
+    const endpoint = `${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`;
     try {
-      const res = await dbFetch(`/worlds/${world}/players/${peerId}.json`, {
+      const res = await fetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          uid,
           name: safePlayerName(),
           money,
           part: getCurrentPart().partNumber,
           outfitColor: outfit.colorHex,
           coat: Boolean(coatEquipped),
-          slot: mySlot,
-          fs: floorRuntime.map((f) => f.stepIndex),
           angle: Math.round((Number(pPos?.angle) || 0) * 100) / 100,
           pos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : { x: 0, y: 0, z: 2.2 },
-          joinedAt: myJoinedAt || { '.sv': 'timestamp' },
           updatedAt: { '.sv': 'timestamp' }, // وقت السيرفر مش وقت الجهاز، عشان فرق الساعة بين الأجهزة مايخفيش اللاعبين
         }),
       });
-      if (res.ok) {
-        heartbeatsOk += 1;
-        const saved = await res.json().catch(() => null);
-        if (world === activeWorldId && saved) {
-          if (Number(saved.updatedAt)) serverOffset = Number(saved.updatedAt) - Date.now();
-          if (Number(saved.joinedAt)) myJoinedAt = Number(saved.joinedAt);
-        }
-      }
+      if (res.ok) heartbeatsOk += 1;
       markNet('players-write', res.ok, res.status);
     } catch (_) {
       markNet('players-write', false, 0);
     }
   }
 
-  function deletePlayerNode(world, id, keepalive = false, token = null) {
-    const path = `/worlds/${world}/players/${id}.json`;
-    const req = token !== null ? fetch(withAuth(path, token), { method: 'DELETE', keepalive }) : dbFetch(path, { method: 'DELETE', keepalive });
-    return Promise.resolve(req).catch(() => {});
-  }
-
-  let syncing = false;
   async function syncWorldPlayers() {
     if (!FIREBASE_DB_URL.startsWith('https://')) {
       updateWorldHeaderUI(1);
       return;
     }
-    if (syncing || frozen) return;
-    syncing = true;
     try {
       const worldAtStart = activeWorldId;
-      const res = await dbFetch(`/worlds/${worldAtStart}/players.json`);
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${worldAtStart}/players.json`);
       if (!res.ok) {
         markNet('players-read', false, res.status);
         updateWorldHeaderUI(1);
@@ -1123,81 +882,67 @@ export function createTycoonSystem({
       }
       markNet('players-read', true, res.status);
       const playersObj = (await res.json()) || {};
-      if (worldAtStart !== activeWorldId || frozen) return;
+      if (worldAtStart !== activeWorldId) return;
 
-      // كل الأوقات في الداتابيز وقت السيرفر
+      // كل الأوقات في الداتابيز وقت السيرفر، فبنقارن بآخر نبضة ليا أنا (مش بساعة الجهاز)
       const myTs = Number(playersObj[peerId]?.updatedAt) || 0;
-      const nowRef = serverOffset !== null ? Date.now() + serverOffset : myTs || Date.now();
+      const nowRef = myTs || Date.now();
       markNet('self-missing', Boolean(myTs) || heartbeatsOk < 2, 0);
 
-      let purged = 0;
-      const byUid = new Map(); // لاعب واحد لكل حساب: أحدث اتصال بس
-      for (const [id, info] of Object.entries(playersObj)) {
-        if (id === peerId || !info || typeof info !== 'object') continue;
-        if (info.uid === uid) {
-          deletePlayerNode(worldAtStart, id); // اتصال قديم لنفس حسابي (انقطاع/جهاز تاني)
-          continue;
-        }
-        const age = nowRef - (Number(info.updatedAt) || 0);
-        if (age >= PURGE_STALE_MS && purged < 3) {
-          purged += 1; // تنضيف اللاعبين القدام من الداتابيز
-          deletePlayerNode(worldAtStart, id);
-          continue;
-        }
-        if (age >= STALE_PLAYER_MS) continue;
-        const key = info.uid || id;
-        const prev = byUid.get(key);
-        if (!prev || (Number(info.joinedAt) || 0) > (Number(prev.info.joinedAt) || 0)) byUid.set(key, { id, info });
-      }
-
-      const live = [...byUid.values()].map(({ id, info }) => ({
-        id,
-        uid: info.uid || null,
-        name: String(info.name || 'لاعب').slice(0, 24),
-        money: Number(info.money) || 0,
-        part: Number(info.part) || 1,
-        outfitColor: Number(info.outfitColor) || 0x38bdf8,
-        coat: Boolean(info.coat),
-        slot: Number.isInteger(info.slot) ? info.slot : null,
-        joinedAt: Number(info.joinedAt) || 0,
-        fs: normalizeSteps(info.fs),
-        angle: Number(info.angle) || 0,
-        pos: info.pos || null,
-      }))
-        .sort((a, b) => (a.joinedAt || Infinity) - (b.joinedAt || Infinity) || (a.id < b.id ? -1 : 1))
-        .slice(0, WORLD_MAX_PLAYERS - 1);
-
-      const slots = assignSlots([...live, { id: peerId, slot: mySlot, joinedAt: myJoinedAt }]);
-      mySlot = slots.get(peerId);
       remotePeers.clear();
-      for (const p of live) remotePeers.set(p.id, { ...p, slot: slots.get(p.id) });
-      const activeCount = 1 + live.length;
+      let activeCount = 1;
 
-      // إشعار لما حد يدخل أو يخرج من العالم (بعد أول مزامنة). بنقارن بالحساب عشان إعادة الاتصال ماتتحسبش دخول جديد
-      const keyOf = (p) => p.uid || p.id;
-      const ids = new Map(live.map((p) => [keyOf(p), p.name]));
-      if (knownPeerIds) {
-        for (const [k, name] of ids) if (!knownPeerIds.has(k)) onToast?.(`انضم ${name} للعالم 👋`);
-        for (const k of knownPeerIds) if (!ids.has(k)) onToast?.(`${knownPeerNames.get(k) || 'لاعب'} غادر العالم`);
+      let purged = 0;
+      for (const [id, info] of Object.entries(playersObj)) {
+        const age = nowRef - (Number(info?.updatedAt) || 0);
+        if (id !== peerId && age >= PURGE_STALE_MS && purged < 3) {
+          purged += 1; // تنضيف اللاعبين القدام من الداتابيز
+          fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${id}.json`, { method: 'DELETE' }).catch(() => {});
+          continue;
+        }
+        if (!info || age >= STALE_PLAYER_MS) continue;
+        if (id === peerId) continue;
+        if (activeCount < WORLD_MAX_PLAYERS) {
+          remotePeers.set(id, {
+            id,
+            name: String(info.name || 'لاعب').slice(0, 24),
+            money: Number(info.money) || 0,
+            part: Number(info.part) || 1,
+            outfitColor: Number(info.outfitColor) || 0x38bdf8,
+            coat: Boolean(info.coat),
+            angle: Number(info.angle) || 0,
+            pos: info.pos || null,
+          });
+          activeCount += 1;
+        }
       }
-      knownPeerIds = new Set(ids.keys());
+
+      // إشعار لما حد يدخل أو يخرج من العالم (بعد أول مزامنة)
+      const ids = new Set(remotePeers.keys());
+      if (knownPeerIds) {
+        for (const id of ids) {
+          if (!knownPeerIds.has(id)) onToast?.(`انضم ${remotePeers.get(id).name} للعالم 👋`);
+        }
+        for (const id of knownPeerIds) {
+          if (!ids.has(id)) onToast?.(`${knownPeerNames.get(id) || 'لاعب'} غادر العالم`);
+        }
+      }
+      knownPeerIds = ids;
       knownPeerNames.clear();
-      for (const [k, name] of ids) knownPeerNames.set(k, name);
+      for (const [id, p] of remotePeers.entries()) knownPeerNames.set(id, p.name);
 
       syncRemoteAvatarsAndFactories();
       updateWorldHeaderUI(activeCount);
       updateWorldLeaderboardUI();
     } catch (_) {
       markNet('players-read', false, 0);
-    } finally {
-      syncing = false;
     }
   }
 
   // ===== اختيار العالم / غرفة الأصحاب =====
   function readWorldChoice() {
     try {
-      return localStorage.getItem(`${WORLD_CHOICE_KEY}:${uid}`) || 'auto';
+      return localStorage.getItem(WORLD_CHOICE_KEY) || 'auto';
     } catch (_) {
       return 'auto';
     }
@@ -1205,7 +950,7 @@ export function createTycoonSystem({
 
   function saveWorldChoice(value) {
     try {
-      localStorage.setItem(`${WORLD_CHOICE_KEY}:${uid}`, value);
+      localStorage.setItem(WORLD_CHOICE_KEY, value);
     } catch (_) {}
   }
 
@@ -1223,22 +968,20 @@ export function createTycoonSystem({
   // لاعبين عالم معين. الأوقات وقت السيرفر، فبنقارن بأحدث نبضة في العالم ده
   async function fetchWorldPlayers(id) {
     try {
-      const res = await dbFetch(`/worlds/${id}/players.json`);
+      const res = await fetch(`${FIREBASE_DB_URL}/worlds/${id}/players.json`);
       if (!res.ok) return null;
       const obj = (await res.json()) || {};
       const stamps = Object.values(obj).map((p) => Number(p?.updatedAt) || 0);
-      const ref = serverOffset !== null ? Date.now() + serverOffset : stamps.length ? Math.max(...stamps) : 0;
+      const ref = stamps.length ? Math.max(...stamps) : 0;
       const list = Object.entries(obj)
-        .filter(([pid, p]) => p && (pid === peerId || p.uid !== uid))
+        .filter(([, p]) => p)
         .map(([pid, p]) => ({
           id: pid,
           name: String(p.name || 'لاعب').slice(0, 24),
           age: Math.max(0, ref - (Number(p.updatedAt) || 0)),
           isMe: pid === peerId,
-          slot: Number.isInteger(p.slot) ? p.slot : null,
         }));
-      const live = list.filter((p) => !p.isMe && p.age < STALE_PLAYER_MS);
-      return { list, active: live.length, usedSlots: new Set(live.map((p) => p.slot).filter((s) => Number.isInteger(s))) };
+      return { list, active: list.filter((p) => !p.isMe && p.age < STALE_PLAYER_MS).length };
     } catch (_) {
       return null;
     }
@@ -1260,48 +1003,37 @@ export function createTycoonSystem({
   function clearRemoteWorldState() {
     for (const item of remoteAvatarMeshes.values()) scene.remove(item.group);
     remoteAvatarMeshes.clear();
-    for (const f of remoteFactoryMeshes.values()) disposeHouse(f);
+    for (const f of remoteFactoryMeshes.values()) scene.remove(f);
     remoteFactoryMeshes.clear();
     remotePeers.clear();
     knownPeerIds = null;
     knownPeerNames.clear();
   }
 
-  let switching = false;
   async function joinWorld(id, choice = id) {
-    if (!isValidWorldId(id) || frozen || switching) return false;
-    if (id === activeWorldId && worldReady) {
+    if (!isValidWorldId(id)) return false;
+    if (id === activeWorldId) {
       saveWorldChoice(choice);
       return true;
     }
-    switching = true;
+    const info = await fetchWorldPlayers(id);
+    if (info && info.active >= WORLD_MAX_PLAYERS) {
+      onToast?.(`${worldLabelOf(id)} ممتلئ (${WORLD_MAX_PLAYERS}/${WORLD_MAX_PLAYERS})`);
+      return false;
+    }
     try {
-      const info = await fetchWorldPlayers(id);
-      if (info && info.active >= WORLD_MAX_PLAYERS) {
-        onToast?.(`${worldLabelOf(id)} ممتلئ (${WORLD_MAX_PLAYERS}/${WORLD_MAX_PLAYERS})`);
-        return false;
-      }
-      worldReady = false;
-      const oldWorld = activeWorldId;
-      await voice.leave({ silent: true }); // الأول: الصوت بيعتمد على وجودي في الغرفة
-      await deletePlayerNode(oldWorld, peerId);
-      clearRemoteWorldState();
-      setActiveWorld(id);
-      voice.onWorldChanged(id);
-      myJoinedAt = 0;
-      await claimSlotFor(id);
-      saveWorldChoice(choice);
-      chatUI.reset();
-      updateWorldHeaderUI(1);
-      await sendWorldHeartbeat(getPlayerPos?.());
-      worldReady = true;
-      await syncWorldPlayers();
-      await chatUI.sync();
-      onToast?.(`دخلت ${activeWorldLabel}`);
-      return true;
-    } finally {
-      switching = false;
-    }
+      fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`, { method: 'DELETE' }).catch(() => {});
+    } catch (_) {}
+    clearRemoteWorldState();
+    setActiveWorld(id);
+    saveWorldChoice(choice);
+    chatUI.reset();
+    updateWorldHeaderUI(1);
+    await sendWorldHeartbeat(getPlayerPos?.());
+    await syncWorldPlayers();
+    await chatUI.sync();
+    onToast?.(`دخلت ${activeWorldLabel}`);
+    return true;
   }
 
   function initWorldPickerUI() {
@@ -1348,7 +1080,7 @@ export function createTycoonSystem({
           <button type="button" id="rw-dice" title="كود عشوائي">🎲</button>
           <button type="button" id="rw-join" class="rw-go">ادخل</button>
         </div>
-        <div class="rw-note">اتفقوا على نفس الكود وادخلوا الاتنين — الغرفة بتتعمل لوحدها وبتشيل ${WORLD_MAX_PLAYERS} لاعبين. جوه الغرفة هيظهرلك زرار 🎤 للصوت.</div>
+        <div class="rw-note">اتفقوا على نفس الكود وادخلوا الاتنين — الغرفة بتتعمل لوحدها وبتشيل ${WORLD_MAX_PLAYERS} لاعبين.</div>
         <div class="rw-sec">اللاعبين في عالمك</div>
         <div class="rw-list" id="rw-players"></div>
         <div class="rw-foot"><button type="button" id="rw-auto">رجوع للتلقائي</button><span>الإصدار ${TYCOON_BUILD}</span></div>
@@ -1380,16 +1112,7 @@ export function createTycoonSystem({
       const shown = cur ? cur.list.filter((p) => p.isMe || p.age < 120000) : [];
       playersEl.innerHTML = shown.length
         ? shown
-            .map((p) => {
-              const live = p.isMe || p.age < STALE_PLAYER_MS;
-              const status = live ? '🟢 نشط' : `⚪ متأخر ${Math.round(p.age / 1000)}ث`;
-              const action = p.isMe
-                ? '<button type="button" data-home="1">🏠 بيتي</button>'
-                : live && remotePeers.has(p.id)
-                  ? `<button type="button" data-visit="${escapeHtml(p.id)}">🏃 روح لبيته</button>`
-                  : '';
-              return `<div class="rw-row"><span>${escapeHtml(p.name)}${p.isMe ? ' (أنت)' : ''}</span><span class="rw-n">${status}</span>${action}</div>`;
-            })
+            .map((p) => `<div class="rw-row"><span>${escapeHtml(p.name)}${p.isMe ? ' (أنت)' : ''}</span><span class="rw-n">${p.isMe || p.age < STALE_PLAYER_MS ? '🟢 نشط' : `⚪ متأخر ${Math.round(p.age / 1000)}ث`}</span></div>`)
             .join('')
         : '<div class="rw-empty">مفيش لاعبين تانيين دلوقتي</div>';
     }
@@ -1411,17 +1134,6 @@ export function createTycoonSystem({
       if (!btn || btn.disabled) return;
       await joinWorld(btn.getAttribute('data-join'));
       refresh();
-    });
-    playersEl.addEventListener('click', (e) => {
-      const visit = e.target && e.target.closest ? e.target.closest('[data-visit]') : null;
-      const home = e.target && e.target.closest ? e.target.closest('[data-home]') : null;
-      if (visit) {
-        teleportToPeer(visit.getAttribute('data-visit'));
-        close();
-      } else if (home) {
-        teleportHome();
-        close();
-      }
     });
     q('#rw-join').addEventListener('click', async () => {
       const code = String(codeEl.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -1455,29 +1167,21 @@ export function createTycoonSystem({
   async function allocateWorldSlot() {
     updateWorldHeaderUI(1);
     if (!FIREBASE_DB_URL.startsWith('https://')) return;
-    switching = true; // اختيار العالم من الواجهة يستنى لحد ما الدخول الأول يخلص
     try {
       let chosen = null;
       const saved = readWorldChoice();
       if (saved !== 'auto' && isValidWorldId(saved)) {
         const info = await fetchWorldPlayers(saved);
-        if (!info || info.active < WORLD_MAX_PLAYERS) chosen = saved; // لو القراءة فشلت مانغيّرش غرفته
-        else onToast?.('العالم اللي اخترته قبل كده ممتلئ، دخلتك عالم تاني');
+        if (info && info.active < WORLD_MAX_PLAYERS) chosen = saved;
+        else if (info) onToast?.('العالم اللي اخترته قبل كده ممتلئ، دخلتك عالم تاني');
       }
       if (!chosen) chosen = await pickAutoWorld();
-      if (frozen) return;
       setActiveWorld(chosen);
-      voice.onWorldChanged(chosen);
-      await claimSlotFor(chosen);
       await sendWorldHeartbeat(getPlayerPos?.());
-      worldReady = true;
       await syncWorldPlayers();
       await chatUI.sync();
     } catch (_) {
       markNet('players-read', false, 0);
-      worldReady = true;
-    } finally {
-      switching = false;
     }
   }
 
@@ -1579,7 +1283,7 @@ export function createTycoonSystem({
           equippedOutfitId = id;
           coatEquipped = true;
           applyEquippedOutfitVisual();
-          saveNow();
+          saveProgress();
           renderShopModal();
           onToast?.(`تم ارتداء: ${item.name}`);
         } else if (money >= item.price) {
@@ -1590,7 +1294,7 @@ export function createTycoonSystem({
           coatEquipped = true;
           applyEquippedOutfitVisual();
           refreshHud();
-          saveNow();
+          saveProgress();
   onToast?.(`تم شراء وارتداء: ${item.name}`);
         } else {
           showNeedMoney(item.price, item.name);
@@ -1632,8 +1336,8 @@ export function createTycoonSystem({
   function refreshHud() {
     const part = getCurrentPart();
     if (partBadge) partBadge.textContent = `P${part.partNumber}${rebirthCount > 0 ? `·R${rebirthCount}` : ''}`;
-    if (moneyText) moneyText.textContent = cash(money);
-    if (rateText) rateText.textContent = `(+${cash(incomePerSec)}/ث)`;
+    if (moneyText) moneyText.textContent = formatPriceText(money);
+    if (rateText) rateText.textContent = `(+${formatPriceText(incomePerSec)}/ث)`;
     updateRebirthButtonState();
   }
 
@@ -1660,17 +1364,17 @@ export function createTycoonSystem({
       .sort((a, b) => (b.money || 0) - (a.money || 0));
 
     if (entries[0] && firstNameEl) firstNameEl.textContent = entries[0].name;
-    if (entries[0] && firstMoneyEl) firstMoneyEl.textContent = cash(entries[0].money);
+    if (entries[0] && firstMoneyEl) firstMoneyEl.textContent = formatPriceText(entries[0].money);
 
     const myIdx = entries.findIndex((e) => e.isMe);
     if (myPosEl) myPosEl.textContent = `#${myIdx >= 0 ? myIdx + 1 : 1}`;
-    if (myMoneyEl) myMoneyEl.textContent = cash(money);
+    if (myMoneyEl) myMoneyEl.textContent = formatPriceText(money);
 
     if (listEl) {
       listEl.innerHTML = entries
         .map(
           (row, idx) =>
-            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${escapeHtml(row.name)}</span><span>${cash(row.money)}</span></div>`
+            `<div class="lb-row ${row.isMe ? 'is-me' : ''}"><span>#${idx + 1} ${escapeHtml(row.name)}</span><span>${formatPriceText(row.money)}</span></div>`
         )
         .join('');
     }
@@ -1684,7 +1388,7 @@ export function createTycoonSystem({
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
       ctx.fillRect(0, 0, w, h);
-      const scale = 0.6;
+const scale = 1.45;
       const toMapX = (wx) => Math.max(8, Math.min(w - 8, w / 2 + wx * scale));
       const toMapY = (wz) => Math.max(8, Math.min(h - 8, h / 2 + wz * scale));
 
@@ -1692,13 +1396,10 @@ export function createTycoonSystem({
       ctx.fillRect(toMapX(0) - 5, toMapY(0) - 5, 10, 10);
 
       for (const peer of remotePeers.values()) {
-        const off = plotOffsetFor(peer.slot);
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.55)';
-        ctx.fillRect(toMapX(off.x) - 5, toMapY(off.z) - 5, 10, 10);
         if (!peer.pos) continue;
         ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
-        ctx.arc(toMapX(off.x + peer.pos.x), toMapY(off.z + peer.pos.z), 3.8, 0, Math.PI * 2);
+        ctx.arc(toMapX(peer.pos.x), toMapY(peer.pos.z), 3.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1710,39 +1411,46 @@ export function createTycoonSystem({
   }
 
   function saveProgress() {
-    if (frozen) return;
-    const pPos = getPlayerPos?.();
-    store.write({
-      layout: SAVE_LAYOUT_VERSION,
-      partIndex,
-      money,
-      rebirthCount,
-      coatOwned,
-      coatEquipped,
-      equippedOutfitId,
-      ownedOutfits,
-      discoveredMaterials,
-      floorSteps: floorRuntime.map((f) => f.stepIndex),
-      playerPos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
-    });
+    try {
+      const pPos = getPlayerPos?.();
+      localStorage.setItem(
+        SAVE_STORAGE_KEY,
+        JSON.stringify({
+          layout: SAVE_LAYOUT_VERSION,
+          partIndex,
+          money,
+          rebirthCount,
+          coatOwned,
+          coatEquipped,
+          equippedOutfitId,
+          ownedOutfits,
+          discoveredMaterials,
+          floorSteps: floorRuntime.map((f) => f.stepIndex),
+          playerPos: pPos ? { x: pPos.x, y: pPos.y, z: pPos.z } : null,
+        })
+      );
+    } catch (_) {}
   }
 
-  // بعد عملية مهمة (شراء / Rebirth): على الجهاز فورًا وعلى السحابة على طول
-  function saveNow() {
-    saveProgress();
-    store.flush();
-  }
-
-  function prepareSave(data) {
-    if (!data) return null;
-    if (data.layout === SAVE_LAYOUT_VERSION) return data;
-    return { ...data, floorSteps: migrateSavedFloorSteps(data), layout: SAVE_LAYOUT_VERSION };
+  function loadSavedProgress() {
+    try {
+      const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data && data.layout !== SAVE_LAYOUT_VERSION) {
+        data.floorSteps = migrateSavedFloorSteps(data);
+        data.layout = SAVE_LAYOUT_VERSION;
+      }
+      return data;
+    } catch (_) {
+      return null;
+    }
   }
 
   function showNeedMoney(cost, label) {
     if (buyCooldown > 0) return;
     buyCooldown = 1.4;
-    onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${cash(money)})`);
+    onToast?.(`محتاج ${formatPriceText(cost)} لـ ${label} (معاك ${formatPriceText(money)})`);
   }
 
   let worldGroup = new THREE.Group();
@@ -2320,7 +2028,7 @@ export function createTycoonSystem({
       incomePerSec = 0;
       loadPart(partIndex + 1);
       setPlayerPos?.(0, 0, 2.2);
-      saveNow();
+      saveProgress();
     } else {
       rebirthTriggered = false;
       onToast?.('وصلت لآخر مرحلة — خلّصت اللعبة! 🎉');
@@ -2408,7 +2116,7 @@ export function createTycoonSystem({
           step.onBuy();
           setNextPadForFloor(fRuntime);
           refreshHud();
-          saveNow();
+          saveProgress();
         } else {
           showNeedMoney(step.cost, step.label);
         }
@@ -2477,8 +2185,6 @@ promptEl.textContent = nearPrompt;
   }
 
   function update(dt, playerStateRef = null) {
-    if (playerStateRef) lastPlayerState = playerStateRef;
-    if (frozen) return;
     const safeDt = Math.min(0.05, dt || 0);
     updateDrops(safeDt);
     updateInteractions(safeDt);
@@ -2507,6 +2213,15 @@ promptEl.textContent = nearPrompt;
       saveProgress();
     }
 
+    netSyncTimer += safeDt;
+    if (netSyncTimer >= 1.8) {
+      netSyncTimer = 0;
+      sendWorldHeartbeat(pPos);
+      syncWorldPlayers();
+      chatUI.sync();
+      refreshFactorySign();
+    }
+
     refreshHud();
     leaderboard.update(safeDt, money, getCurrentPart().partNumber);
     lbUiTimer += safeDt;
@@ -2516,7 +2231,7 @@ promptEl.textContent = nearPrompt;
     }
   }
 
-  const saved = prepareSave(initialSave);
+  const saved = loadSavedProgress();
   if (saved) {
     money = Number(saved.money) || 0;
     rebirthCount = Number(saved.rebirthCount) || 0;
@@ -2532,56 +2247,13 @@ promptEl.textContent = nearPrompt;
     loadPart(0);
   }
 
-  // الشبكة على مؤقت مستقل عن الرسم، عشان اللاعب مايختفيش لمجرد إنه بص على إشعار
-  let lastPlayerState = null;
-  function netTick() {
-    if (frozen || !worldReady) return;
-    sendWorldHeartbeat(lastPlayerState || getPlayerPos?.());
-    syncWorldPlayers();
-    chatUI.sync();
-    refreshFactorySign();
+  function removeSelfFromWorld() {
+    if (!FIREBASE_DB_URL.startsWith('https://')) return;
+    try {
+      fetch(`${FIREBASE_DB_URL}/worlds/${activeWorldId}/players/${peerId}.json`, { method: 'DELETE', keepalive: true }).catch(() => {});
+    } catch (_) {}
   }
-  const netTimer = setInterval(netTick, HEARTBEAT_MS);
-  cloudTimer = setInterval(() => {
-    if (frozen) return;
-    store.flush();
-  }, CLOUD_SAVE_MS);
-
-  function removeSelfFromWorld(keepalive = true) {
-    if (!FIREBASE_DB_URL.startsWith('https://') || !worldReady) return;
-    deletePlayerNode(activeWorldId, peerId, keepalive, account.cachedToken?.() || '');
-  }
-  window.addEventListener('pagehide', () => {
-    saveProgress();
-    store.flushOnExit();
-    removeSelfFromWorld();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (frozen) return;
-    if (document.hidden) {
-      saveProgress();
-      store.flush();
-    } else {
-      store.flush();
-      netTick();
-    }
-  });
-  window.addEventListener('online', () => {
-    store.flush();
-    netTick();
-  });
-
-  // إيقاف نهائي للجلسة دي: مفيش حفظ ولا نبضات ولا صوت
-  function freeze() {
-    if (frozen) return;
-    removeSelfFromWorld(false);
-    frozen = true;
-    store.freeze();
-    clearInterval(netTimer);
-    clearInterval(cloudTimer);
-    voice.leave({ silent: true });
-    clearRemoteWorldState();
-  }
+  window.addEventListener('pagehide', removeSelfFromWorld);
 
   initWorldPickerUI();
   console.info('[madar-tycoon] build', TYCOON_BUILD);
@@ -2601,23 +2273,13 @@ promptEl.textContent = nearPrompt;
     getGroundHeightAt,
     resolveHorizontalCollisions,
     saveProgress,
-    freeze,
     getMoney: () => money,
     getPartNumber: () => getCurrentPart().partNumber,
     hasLabCoat: () => coatEquipped,
     addMoney: (amount) => {
       money += Number(amount) || 0;
       refreshHud();
-      saveNow();
-    },
-    _debug: {
-      uid,
-      peerId,
-      voice,
-      joinWorld,
-      state: () => ({ money, floorSteps: floorRuntime.map((f) => f.stepIndex), world: activeWorldId, slot: mySlot, worldReady, partIndex, rebirthCount, ownedOutfits: [...ownedOutfits], frozen }),
-      peers: () => [...remotePeers.values()].map((p) => ({ ...p })),
-      houses: () => [...remoteFactoryMeshes.entries()].map(([id, h]) => ({ id, key: h.userData.key, x: h.position.x, z: h.position.z, parts: h.children.reduce((n, c) => n + (c.count || 0), 0) })),
+      saveProgress();
     },
   };
-}
+}
