@@ -10,10 +10,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-import { createTycoonSystem } from './tycoon.js?v=20261223a';
+import { createTycoonSystem } from './tycoon.js?v=20261227d';
 import { loadAccount } from './tycoon-account.js?v=20261223a';
 import { createSaveStore } from './tycoon-save.js?v=20261223a';
-import { formatMoney } from './leaderboard.js?v=20261223a';
+import { formatMoney } from './leaderboard.js?v=20261227d';
 
 const DB_URL = 'https://madar-a2fd7-default-rtdb.firebaseio.com';
 

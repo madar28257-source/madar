@@ -80,21 +80,9 @@
 
       <form id="parent-login-form">
         <div class="input-group">
-          <label for="student-name">اسم الطالب (رباعي)</label>
-          <input type="text" id="student-name" required placeholder="اكتب اسم الطالب الرباعي">
-        </div>
-        <div class="input-group">
-          <label for="student-phone">رقم الهاتف المسجل بالمنصة</label>
-          <input type="tel" id="student-phone" required placeholder="01xxxxxxxxx" dir="ltr" style="text-align:right">
-        </div>
-        <div class="input-group">
-          <label for="student-grade">السنة الدراسية</label>
-          <select id="student-grade" required>
-            <option value="" disabled selected>اختر السنة...</option>
-            <option value="3-prep">الثالث الإعدادي</option>
-            <option value="1-sec">الأول الثانوي</option>
-            <option value="2-sec">الثاني الثانوي</option>
-          </select>
+          <label for="parent-code">كود ولي الأمر</label>
+          <input type="text" id="parent-code" required maxlength="12" dir="ltr" autocomplete="off" placeholder="XXXXXXXXXX" style="text-align:center;letter-spacing:3px;text-transform:uppercase">
+          <small style="color:#94a3b8">الكود عند ابنك في صفحة "الملف الشخصي"</small>
         </div>
         <button type="submit" class="btn-submit" id="login-btn"><span id="btn-text">دخول للمنصة</span><div class="spinner" id="btn-spinner"></div></button>
       </form>
@@ -104,8 +92,8 @@
   </main>
 
   <script type="module">
-    import { db } from "./firebase.js";
-    import { collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+    import { db, parentSignIn } from "./js/parent-firebase.js";
+    import { doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
     const canvas = document.getElementById('bg-canvas');
     const ctx = canvas.getContext('2d');
@@ -129,40 +117,30 @@
 
     document.getElementById('parent-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = document.getElementById('student-name').value.trim();
-      const phone = document.getElementById('student-phone').value.trim();
-      const grade = document.getElementById('student-grade').value;
+      const code = document.getElementById('parent-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
       const btn = document.getElementById('login-btn');
       btn.disabled = true;
       document.getElementById('btn-text').textContent = "جاري التحقق...";
       document.getElementById('btn-spinner').style.display='block';
       try {
-        const q = query(collection(db, "users"), where("gradeLevel", "==", grade), where("phone", "==", phone));
-        const querySnapshot = await getDocs(q);
-        let foundStudent = null;
-        querySnapshot.forEach((doc) => {
-          const data = doc.data();
-          if (data.name.replace(/\s+/g, ' ').trim() === name.replace(/\s+/g, ' ').trim()) {
-            foundStudent = { id: doc.id, ...data };
-          }
-        });
-        if (foundStudent) {
-          sessionStorage.setItem('parentStudentId', foundStudent.id);
-          sessionStorage.setItem('parentStudentName', foundStudent.name);
-          sessionStorage.setItem('parentStudentGrade', foundStudent.gradeLevel);
-          window.location.href = "parent-dashboard.html";
-        } else {
-          Swal.fire({ icon: 'error', title: 'عفواً', text: 'لم يتم العثور على طالب بهذه البيانات. تأكد من الاسم ورقم الهاتف والسنة الدراسية.', background: '#12121f', color: '#fff' });
-          btn.disabled = false;
-          document.getElementById('btn-text').textContent = "دخول للمنصة";
-          document.getElementById('btn-spinner').style.display='none';
-        }
+        if (code.length !== 10) throw new Error('bad code');
+        const user = await parentSignIn();
+        const link = await getDoc(doc(db, "parentCodes", code));
+        if (!link.exists()) throw new Error('bad code');
+        await setDoc(doc(db, "parentSessions", user.uid), { code });
+        const studentId = link.data().studentId;
+        const child = (await getDoc(doc(db, "users", studentId))).data();
+        sessionStorage.setItem('parentStudentId', studentId);
+        sessionStorage.setItem('parentStudentName', child.name);
+        sessionStorage.setItem('parentStudentGrade', child.gradeLevel);
+        window.location.href = "parent-dashboard.html";
       } catch (error) {
-        console.error("Error:", error);
-        Swal.fire({ icon: 'error', title: 'خطأ', text: 'حدث خطأ في الاتصال.', background: '#12121f', color: '#fff' });
+        console.error(error);
+        const off = /operation-not-allowed|admin-restricted/.test(error.code || '');
+        Swal.fire({ icon: 'error', title: 'عفواً', text: off ? 'دخول أولياء الأمور لسه متفعّلش. تواصل مع المعلم.' : 'الكود مش صحيح. راجعه مع ابنك.', background: '#12121f', color: '#fff' });
         btn.disabled = false;
         document.getElementById('btn-text').textContent = "دخول للمنصة";
-        document.getElementById('btn-spinner').style.display='none';
+        document.getElementById('btn-spinner').style.display = 'none';
       }
     });
   </script>

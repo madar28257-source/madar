@@ -1,7 +1,7 @@
 import { mountPicker } from "./admin-subjects.js";
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 
 let allExams = [];
@@ -83,6 +83,7 @@ function renderExams(gradeFilter) {
         <span class="badge students">${examResults.length} طالب امتحن</span>
       </div>
       <div class="card-actions">
+        <button class="btn-manage" onclick="editExam('${exam.id}')">تعديل</button>
         <button class="btn-manage" onclick="manageExam('${exam.id}')">إدارة الامتحان</button>
         <button class="btn-delete-exam" data-n="${esc(exam.title)}" onclick="deleteExam('${exam.id}', this.dataset.n)">مسح</button>
       </div>
@@ -98,11 +99,11 @@ window.manageExam = (examId) => {
   if (examResults.length === 0) { Swal.fire({ icon: 'info', title: 'لا يوجد طلاب', text: 'لم يقم أي طالب بأداء هذا الامتحان بعد.', background: '#12121f', color: '#fff' }); return; }
   examResults.sort((a, b) => { if (b.score !== a.score) return b.score - a.score; return (a.timeTaken || 0) - (b.timeTaken || 0); });
   
-  let tableHTML = `<div style="text-align:center; margin-bottom:15px;"><h3 style="color:#fff;">${esc(exam.title)}</h3><p style="color:var(--text-muted); font-size:0.9rem;">${esc(exam.subject)} - ${examResults.length} طالب</p></div><table class="leaderboard-table"><thead><tr><th>الترتيب</th><th>الطالب</th><th>الدرجة</th><th>الوقت</th></tr></thead><tbody>`;
+  let tableHTML = `<div style="text-align:center; margin-bottom:15px;"><h3 style="color:#fff;">${esc(exam.title)}</h3><p style="color:var(--text-muted); font-size:0.9rem;">${esc(exam.subject)} - ${examResults.length} طالب</p></div><table class="leaderboard-table"><thead><tr><th>الترتيب</th><th>الطالب</th><th>الدرجة</th><th>الوقت</th><th>خروج</th><th>المقالي</th></tr></thead><tbody>`;
   examResults.forEach((res, index) => {
     let timeTakenStr = "غير محدد";
     if (res.timeTaken) { const mins = Math.floor(res.timeTaken / 60); const secs = res.timeTaken % 60; timeTakenStr = `${mins} دقيقة و ${secs} ثانية`; }
-    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${res.score} / ${res.totalMarks}</td><td class="time">${timeTakenStr}</td></tr>`;
+    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}</td><td class="time">${timeTakenStr}</td><td>${Number(res.violations) || 0}</td><td>${(res.studentAnswers || []).some(a => a.type === 'essay') ? `<button class="btn-manage" onclick="gradeEssays('${res.id}')">${res.studentAnswers.some(a => a.graded) ? 'عدّل' : 'صحّح'}</button>` : '-'}</td></tr>`;
   });
   tableHTML += `</tbody></table>`;
   Swal.fire({ html: tableHTML, width: 600, background: '#12121f', showCloseButton: true, confirmButtonText: 'إغلاق', confirmButtonColor: '#7c3aed' });
@@ -125,6 +126,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 
 // فورم إضافة الامتحان (زي ما هو)
 let questionCount = 0;
+let editingId = null;
 const container = document.getElementById("questions-container");
 function addQuestionBlock() {
   questionCount++; const qId = `q-${questionCount}`; const block = document.createElement("div"); block.className = "question-block"; block.id = qId;
@@ -154,7 +156,7 @@ document.getElementById("save-exam-btn").addEventListener("click", async () => {
   const title = document.getElementById("exam-title").value.trim();
   const duration = parseInt(document.getElementById("exam-duration").value);
 
-  if (!grade || !subject || !title) { Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اختر السنة، المادة، والعنوان', background: '#12121f', color: '#fff' }); return; }
+  if ((!editingId && (!grade || !subject)) || !title) { Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اختر السنة، المادة، والعنوان', background: '#12121f', color: '#fff' }); return; }
   
   // (باقي كود الحفظ زي ما هو)
   const questionBlocks = document.querySelectorAll(".question-block");
@@ -173,8 +175,52 @@ document.getElementById("save-exam-btn").addEventListener("click", async () => {
 
   const btn = document.getElementById("save-exam-btn"); btn.disabled = true; btn.textContent = "جاري الحفظ...";
   try {
-    await addDoc(collection(db, "exams"), { gradeLevel: grade, system: system, track: track, subject: subject, title: title, duration: duration, totalMarks: totalMarks, questions: questions, createdAt: serverTimestamp() });
+    if (editingId) await updateDoc(doc(db, "exams", editingId), { title, duration, totalMarks, questions });
+    else await addDoc(collection(db, "exams"), { gradeLevel: grade, system: system, track: track, subject: subject, title: title, duration: duration, totalMarks: totalMarks, questions: questions, createdAt: serverTimestamp() });
     Swal.fire({ icon: 'success', title: 'تم الحفظ!', text: 'الامتحان متاح للطلاب الآن.', background: '#12121f', color: '#fff' });
-    document.getElementById("exam-subject").value = ""; document.getElementById("exam-title").value = ""; container.innerHTML = ""; questionCount = 0; addQuestionBlock(); loadData();
-  } catch (error) { console.error(error); Swal.fire({ icon: 'error', title: 'خطأ', text: 'حدثت مشكلة أثناء الحفظ.', background: '#12121f', color: '#fff' }); } finally { btn.disabled = false; btn.textContent = "حفظ الامتحان في قاعدة البيانات"; }
+    document.getElementById("exam-subject").value = ""; document.getElementById("exam-title").value = ""; container.innerHTML = ""; questionCount = 0; editingId = null; addQuestionBlock(); loadData();
+  } catch (error) { console.error(error); Swal.fire({ icon: 'error', title: 'خطأ', text: 'حدثت مشكلة أثناء الحفظ.', background: '#12121f', color: '#fff' }); } finally { btn.disabled = false; btn.textContent = editingId ? "حفظ التعديلات" : "حفظ الامتحان في قاعدة البيانات"; }
 });
+// ====== تعديل امتحان ======
+window.editExam = (id) => {
+  const exam = allExams.find(e => e.id === id);
+  editingId = id;
+  document.getElementById("exam-title").value = exam.title;
+  document.getElementById("exam-duration").value = exam.duration;
+  container.innerHTML = ""; questionCount = 0;
+  exam.questions.forEach(q => {
+    addQuestionBlock();
+    const b = container.lastElementChild, set = (sel, v) => { b.querySelector(sel).value = v ?? ""; };
+    set(".q-type", q.type); toggleQuestionType(b.querySelector(".q-type"));
+    set(".q-image", q.imageUrl); set(".q-text-input", q.text); set(".q-points", q.points);
+    if (q.type === "mcq") { q.options.forEach((o, i) => set(`.q-opt${i + 1}`, o)); set(".q-correct", String(q.correct)); }
+  });
+  document.getElementById("save-exam-btn").textContent = "حفظ التعديلات";
+  document.getElementById("exam-title").scrollIntoView({ behavior: "smooth", block: "center" });
+  Swal.fire({ icon: 'info', title: 'وضع التعديل', text: 'السنة والمادة مبيتغيروش، ونتايج اللي حلوا قبل كده بتفضل زي ما هي. للإلغاء حدّث الصفحة.', background: '#12121f', color: '#fff' });
+};
+
+// ====== تصحيح المقالي ======
+window.gradeEssays = async (resultId) => {
+  const res = allResults.find(r => r.id === resultId);
+  const essays = res.studentAnswers.map((a, i) => ({ a, i })).filter(x => x.a.type === 'essay');
+  const html = essays.map(({ a, i }) => `<div style="text-align:right;margin-bottom:14px;color:#fff"><b>${esc(a.questionText)}</b><p style="color:#94a3b8">${esc(a.studentAnswer)}</p>الدرجة من ${Number(a.maxPoints) || 0}: <input type="number" id="g${i}" min="0" max="${Number(a.maxPoints) || 0}" value="${a.graded ? Number(a.pointsEarned) || 0 : ''}" style="width:80px;padding:6px"></div>`).join('');
+  const { value } = await Swal.fire({ title: 'تصحيح المقالي', html, showCancelButton: true, confirmButtonText: 'حفظ', cancelButtonText: 'إلغاء', background: '#12121f', color: '#fff',
+    preConfirm: () => {
+      const marks = essays.map(({ a, i }) => [i, document.getElementById('g' + i).value, Number(a.maxPoints)]);
+      if (marks.some(([, v, max]) => v === '' || v < 0 || v > max)) { Swal.showValidationMessage('اكتب درجة صحيحة لكل سؤال'); return false; }
+      return marks;
+    } });
+  if (!value) return;
+  const answers = res.studentAnswers.map(a => ({ ...a }));
+  value.forEach(([i, v]) => { answers[i].pointsEarned = Number(v); answers[i].graded = true; });
+  const counted = answers.filter(a => a.type !== 'essay' || a.graded);
+  const score = counted.reduce((s, a) => s + (Number(a.pointsEarned) || 0), 0);
+  const totalMarks = counted.reduce((s, a) => s + (Number(a.maxPoints) || 0), 0);
+  const update = { studentAnswers: answers, score, totalMarks, percentage: totalMarks ? Math.round(score / totalMarks * 100) : 0 };
+  try {
+    await updateDoc(doc(db, "results", resultId), update);
+    Object.assign(res, update);
+    manageExam(res.examId);
+  } catch (error) { console.error(error); Swal.fire({ icon: 'error', title: 'الدرجة متحفظتش', text: 'اتأكد إنك نشرت قواعد Firestore الجديدة.', background: '#12121f', color: '#fff' }); }
+};

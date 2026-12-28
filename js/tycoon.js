@@ -11,11 +11,11 @@ import {
   REBIRTH_TIERS,
   OUTFIT_SHOP_ITEMS,
 } from './tycoon-data.js?v=20261223a';
-import { createLeaderboard, formatMoney } from './leaderboard.js?v=20261223a';
+import { formatMoney } from './leaderboard.js?v=20261227d';
 import { createVoiceChat } from './voice-room.js?v=20261223a';
 
 // رقم الإصدار: بيظهر في نافذة العالم عشان تتأكدوا إنكم على نفس النسخة
-const TYCOON_BUILD = '20261223a';
+const TYCOON_BUILD = '20261227e';
 const WORLD_CHOICE_KEY = 'madar_tycoon_world_v1';
 const WORLD_LIST_SIZE = 6;
 const isValidWorldId = (id) => typeof id === 'string' && /^(world_\d{1,2}|room_[A-Z0-9]{3,8})$/.test(id);
@@ -497,7 +497,8 @@ function lowestFreeSlot(used) {
   for (let i = 0; i < WORLD_MAX_PLAYERS; i++) {
     if (!used.has(i)) return i;
   }
-  return 0;
+  // -1 يعني مفيش أرض متاحة؛ ممنوع نرجّع 0 لأن ده يكرر أرض لاعب تاني.
+  return -1;
 }
 
 // توزيع ثابت لقطع الأراضي: كل الأجهزة بتوصل لنفس النتيجة من نفس البيانات، ومستحيل بيتين فوق بعض
@@ -895,6 +896,7 @@ export function createTycoonSystem({
     uid,
     getToken: account.getToken,
     cachedToken: account.cachedToken,
+    isStillSignedIn: account.isStillSignedIn,
     getWorldId: () => activeWorldId,
     getPlayerName: safePlayerName,
     onToast,
@@ -912,7 +914,6 @@ export function createTycoonSystem({
   const rateText = document.getElementById('tycoon-rate');
   const partBadge = document.getElementById('tycoon-part-badge');
 
-  const leaderboard = createLeaderboard({ playerName: safePlayerName() });
 
   let factorySignName = safePlayerName();
   let factorySign = makeTextSprite(`مصنع ${factorySignName}`, 'rgba(15, 23, 42, 0.9)', '#7dd3fc');
@@ -1043,7 +1044,12 @@ export function createTycoonSystem({
 
   async function claimSlotFor(id) {
     const info = await fetchWorldPlayers(id);
-    mySlot = lowestFreeSlot(info ? info.usedSlots : new Set());
+    // لو قراءة العالم فشلت، أو مفيش أرض فاضية، مانحجزش أرض بالتخمين.
+    if (!info) return false;
+    const slot = lowestFreeSlot(info.usedSlots);
+    if (slot < 0) return false;
+    mySlot = slot;
+    return true;
   }
 
   function teleportToPeer(id) {
@@ -1277,8 +1283,17 @@ export function createTycoonSystem({
     switching = true;
     try {
       const info = await fetchWorldPlayers(id);
-      if (info && info.active >= WORLD_MAX_PLAYERS) {
+      if (!info) {
+        onToast?.('مش قادر أتأكد من الأماكن المتاحة دلوقتي؛ جرّب تاني بعد لحظة');
+        return false;
+      }
+      if (info.active >= WORLD_MAX_PLAYERS) {
         onToast?.(`${worldLabelOf(id)} ممتلئ (${WORLD_MAX_PLAYERS}/${WORLD_MAX_PLAYERS})`);
+        return false;
+      }
+      const nextSlot = lowestFreeSlot(info.usedSlots);
+      if (nextSlot < 0) {
+        onToast?.('مفيش قطعة أرض متاحة في العالم ده؛ اختار عالم تاني');
         return false;
       }
       worldReady = false;
@@ -1289,7 +1304,7 @@ export function createTycoonSystem({
       setActiveWorld(id);
       voice.onWorldChanged(id);
       myJoinedAt = 0;
-      await claimSlotFor(id);
+      mySlot = nextSlot;
       saveWorldChoice(choice);
       chatUI.reset();
       updateWorldHeaderUI(1);
@@ -1466,9 +1481,15 @@ export function createTycoonSystem({
       }
       if (!chosen) chosen = await pickAutoWorld();
       if (frozen) return;
+      if (!(await claimSlotFor(chosen))) {
+        markNet('players-read', false, 0);
+        worldReady = true; // خليك قادر تلعب محليًا حتى لو تعذر حجز مكان أونلاين
+        updateWorldHeaderUI(1);
+        onToast?.('تعذر التأكد من مكان أونلاين متاح؛ تقدر تلعب محليًا وتحاول تاني');
+        return;
+      }
       setActiveWorld(chosen);
       voice.onWorldChanged(chosen);
-      await claimSlotFor(chosen);
       await sendWorldHeartbeat(getPlayerPos?.());
       worldReady = true;
       await syncWorldPlayers();
@@ -2508,7 +2529,6 @@ promptEl.textContent = nearPrompt;
     }
 
     refreshHud();
-    leaderboard.update(safeDt, money, getCurrentPart().partNumber);
     lbUiTimer += safeDt;
     if (lbUiTimer >= 0.35) {
       lbUiTimer = 0;
@@ -2620,4 +2640,4 @@ promptEl.textContent = nearPrompt;
       houses: () => [...remoteFactoryMeshes.entries()].map(([id, h]) => ({ id, key: h.userData.key, x: h.position.x, z: h.position.z, parts: h.children.reduce((n, c) => n + (c.count || 0), 0) })),
     },
   };
-}
+}

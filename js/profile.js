@@ -1,6 +1,6 @@
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged, signOut, updatePassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { doc, getDoc, updateDoc, setDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
 // 1. حماية الصفحة وجلب البيانات
 onAuthStateChanged(auth, async (user) => {
@@ -32,6 +32,20 @@ onAuthStateChanged(auth, async (user) => {
           gradeText += " (عام)";
         }
         document.getElementById("profile-grade").value = gradeText;
+
+        // كود ولي الأمر (بيتعمل مرة واحدة)
+        let code = data.parentCode;
+        if (!code) {
+          const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+          code = Array.from(crypto.getRandomValues(new Uint8Array(10)), n => chars[n % 32]).join('');
+          await setDoc(doc(db, "parentCodes", code), { studentId: user.uid });
+          await updateDoc(docRef, { parentCode: code });
+        }
+        const box = document.createElement('div');
+        box.className = 'info-group';
+        box.innerHTML = '<label>كود ولي الأمر (متديهوش غير لأهلك)</label><input type="text" id="my-parent-code" readonly dir="ltr" style="letter-spacing:3px;text-align:center">';
+        document.getElementById("profile-grade").closest('.info-group').after(box);
+        box.querySelector('input').value = code;
       }
     } catch (error) {
       console.error("Error fetching profile:", error);

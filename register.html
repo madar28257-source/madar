@@ -152,7 +152,7 @@
   </main>
   <script type="module">
     import { auth, db } from "./firebase.js";
-    import { createUserWithEmailAndPassword, updateProfile } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+    import { createUserWithEmailAndPassword, updateProfile, deleteUser } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
     import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
     const canvas = document.getElementById('starfield-canvas');
@@ -244,7 +244,7 @@
       const email = document.getElementById('email').value.trim();
       const password = document.getElementById('password').value;
 
-      if (!/^01[0-2,5][0-9]{8}$/.test(phone)) {
+      if (!/^01[0125][0-9]{8}$/.test(phone)) {
         Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اكتب رقم موبايل مصري صحيح 11 رقم يبدأ بـ 01', background: '#12121f', color: '#fff', confirmButtonColor: '#7c3aed' });
         return;
       }
@@ -254,9 +254,13 @@
       }
 
       btn.disabled = true; btnText.style.display = 'none'; spinner.style.display = 'block';
+      let createdUser = null;
+      let registrationCompleted = false;
       try {
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
+        createdUser = user;
+
         await updateProfile(user, { displayName: name });
         const studentData = { name, phone, email, role: "student", gradeLevel: grade, createdAt: serverTimestamp() };
         if (grade === '2-sec') {
@@ -264,14 +268,28 @@
           if (system === 'baccalaureate') { studentData.track = track; }
         }
         await setDoc(doc(db, "users", user.uid), studentData);
+        registrationCompleted = true;
         Swal.fire({ icon: 'success', title: 'أهلاً بك!', text: 'تم إنشاء حسابك بنجاح', timer: 2000, showConfirmButton: false, background: '#12121f', color: '#fff' }).then(() => { window.location.href = "index.html"; });
       } catch (error) {
-        let errorMsg = "حدث خطأ!";
+        // لو الحساب اتعمل في Authentication لكن فشل حفظ ملف الطالب، نحاول إزالة الحساب اليتيم.
+        if (createdUser && !registrationCompleted) {
+          try { await deleteUser(createdUser); }
+          catch (cleanupError) { console.error('تعذر تنظيف حساب التسجيل غير المكتمل:', cleanupError); }
+        }
+
+        let errorMsg = "حصلت مشكلة أثناء إنشاء الحساب. حاول مرة تانية.";
         if (error.code === 'auth/email-already-in-use') errorMsg = "الإيميل ده متسجل قبل كده!";
-        if (error.code === 'auth/weak-password') errorMsg = "كلمة المرور ضعيفة (6 حروف على الأقل).";
-        if (error.code === 'auth/invalid-email') errorMsg = "الإيميل مش مظبوط.";
-        Swal.fire({ icon: 'error', title: 'عفواً!', text: errorMsg, background: '#12121f', color: '#fff', confirmButtonColor: '#7c3aed' });
-        btn.disabled = false; btnText.style.display = 'block'; spinner.style.display = 'none';
+        else if (error.code === 'auth/weak-password') errorMsg = "كلمة المرور ضعيفة (6 حروف على الأقل).";
+        else if (error.code === 'auth/invalid-email') errorMsg = "الإيميل مش مظبوط.";
+        else if (error.code === 'permission-denied' || error.code === 'firestore/permission-denied') errorMsg = "الحساب اتعمل لكن المنصة رفضت حفظ بيانات الطالب. حاول مرة تانية، ولو المشكلة اتكررت تواصل مع المعلم.";
+        console.error('Registration failed:', error);
+        await Swal.fire({ icon: 'error', title: 'عفواً!', text: errorMsg, background: '#12121f', color: '#fff', confirmButtonColor: '#7c3aed' });
+      } finally {
+        if (!registrationCompleted) {
+          btn.disabled = false;
+          btnText.style.display = 'block';
+          spinner.style.display = 'none';
+        }
       }
     });
   </script>

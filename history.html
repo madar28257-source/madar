@@ -16,7 +16,7 @@ let n=0;function quiz(){n=0;$('#msg').textContent='';$('#cards').innerHTML='';[.
 function done(){mark('order');$('#msg').textContent='حصلت على وسام المؤرخ';const b=document.createElement('button');b.textContent='العب مرة أخرى';b.onclick=quiz;$('#msg').append(b)}
 quiz();
 </script>
-<script src="js/history-progress.js"></script>
+<script src="labs/history-progress.js"></script>
 <script type="module">
 const info=document.querySelector('#info'),view=document.querySelector('#view');
 try{
@@ -42,4 +42,4 @@ show('مصر القديمة');
 new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;if(!w)return;R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix()}).observe(view);
 R.setAnimationLoop(()=>{O.update();if(view.clientWidth)R.render(S,C)});
 }catch(e){info.textContent='تعذر تشغيل العرض ثلاثي الأبعاد. تأكد من الإنترنت ودعم WebGL ثم أعد تحميل الصفحة.'}
-</script><script type="module" src="js/history-3d.js"></script></body></html>
+</script><script type="module" src="labs/history-3d.js"></script></body></html>

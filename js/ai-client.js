@@ -253,7 +253,7 @@ async function discoverModels(key) {
 //  contents        : [{ role: "user" | "model", parts: [{ text }] }]
 //  maxOutputTokens : يشمل رموز "التفكير" الداخلية، لذلك القيمة الافتراضية كبيرة
 //  thinkingLevel   : "low" = أسرع (مناسب للمساعد). مرّر null لتعطيله.
-export async function generate({ system = "", contents, temperature = 0.7, maxOutputTokens = 4096, thinkingLevel = "low" }) {
+export async function generate({ system = "", contents, temperature = 0.7, maxOutputTokens = 4096, thinkingLevel = "low", prefer = "" }) {
   const key = USE_PROXY ? "" : getKey();
 
   const body = { contents, generationConfig: { temperature, maxOutputTokens } };
@@ -300,7 +300,7 @@ export async function generate({ system = "", contents, temperature = 0.7, maxOu
         if (tried.has(m)) continue;
         try {
           const r = await attempt(m);
-          rememberModel(m);
+          if (m !== prefer) rememberModel(m);
           return r;
         } catch (err) {
           if (!(err instanceof AIError)) throw err;
@@ -314,7 +314,7 @@ export async function generate({ system = "", contents, temperature = 0.7, maxOu
 
     const first = savedModel();
     const known = backend === "vertex" ? AI_MODELS.slice(0, 2) : AI_MODELS;
-    let result = await tryList([...(first ? [first] : []), ...known]);
+    let result = await tryList([...(prefer ? [prefer] : []), ...(first ? [first] : []), ...known]);
     if (result) return result;
 
     // (خدمة Gemini فقط) كل النماذج المعروفة فشلت: نكتشف المتاح لهذا المفتاح فعليًا

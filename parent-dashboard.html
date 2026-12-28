@@ -115,32 +115,18 @@
 
     <!-- محتوى التصنيف العالمي -->
     <div class="tab-content" id="tab-leaderboard">
-      <div class="select-subject-wrap">
-        <label style="color: var(--text-muted);">اختر المادة:</label>
-        <select id="leaderboard-subject" onchange="loadLeaderboard()">
-          <option value="" disabled selected>-- اختر المادة --</option>
-          <option value="الرياضيات">الرياضيات</option>
-          <option value="اللغة العربية">اللغة العربية</option>
-          <option value="اللغة الإنجليزية">اللغة الإنجليزية</option>
-          <option value="العلوم">العلوم</option>
-          <option value="التاريخ">التاريخ</option>
-          <option value="الجغرافيا">الجغرافيا</option>
-          <option value="الفلسفة">الفلسفة</option>
-        </select>
-      </div>
-      
       <div class="table-responsive">
         <table>
           <thead>
             <tr>
               <th>الترتيب</th>
               <th>اسم الطالب</th>
-              <th>الدرجة الكلية</th>
-              <th>الوقت الكلي</th>
+              <th>النقاط</th>
+              <th>الامتحانات</th>
             </tr>
           </thead>
           <tbody id="leaderboard-table-body">
-            <tr><td colspan="4" style="text-align:center;">اختر المادة لعرض التصنيف...</td></tr>
+            <tr><td colspan="4" style="text-align:center;">جاري تحميل التصنيف...</td></tr>
           </tbody>
         </table>
       </div>
@@ -149,8 +135,8 @@
   </main>
 
   <script type="module">
-    import { db } from "./firebase.js";
-    import { collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+    import { db, parentSignIn } from "./js/parent-firebase.js";
+    import { collection, query, where, getDocs, doc, getDoc, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 
     // 1. التأكد من وجود جلسة ولي الأمر
@@ -229,7 +215,7 @@ const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0
             tr.innerHTML = `
               <td><span class="subject-badge" style="background: rgba(124, 58, 237, 0.1); color: var(--primary-light); padding: 4px 10px; border-radius: 20px;">${esc(res.subject)}</span></td>
               <td>${esc(res.examTitle)}</td>
-              <td><span class="score-badge">${res.score} / ${res.totalMarks}</span></td>
+              <td><span class="score-badge">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}</span></td>
               <td style="color: var(--text-muted);">${timeStr}</td>
               <td style="color: var(--text-muted);">${dateStr}</td>
             `;
@@ -247,119 +233,31 @@ const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0
 
       } catch (error) {
         console.error("Error loading data:", error);
+        if (error.code === "permission-denied") logout();
       }
     }
 
     // 5. حساب ترتيب الطالب
-    async function calculateStudentRank(studentTotalScore, studentTotalTime) {
+    async function calculateStudentRank() {
       try {
-        // بنجيب كل طلاب نفس السنة
-        const usersQ = query(collection(db, "users"), where("gradeLevel", "==", studentGrade));
-        const usersSnap = await getDocs(usersQ);
-        
-        // بنجيب كل النتائج بتاعت نفس السنة
-        const resultsQ = query(collection(db, "results"), where("studentGrade", "==", studentGrade));
-        const resultsSnap = await getDocs(resultsQ);
-
-        // تجميع درجات كل طالب
-        const studentsScores = {};
-        resultsSnap.forEach(doc => {
-          const data = doc.data();
-          if (!studentsScores[data.studentId]) {
-            studentsScores[data.studentId] = { score: 0, time: 0 };
-          }
-          studentsScores[data.studentId].score += data.score;
-          studentsScores[data.studentId].time += (data.timeTaken || 0);
-        });
-
-        // تحويلها لمصفوفة وترتيبها
-        let rankList = Object.keys(studentsScores).map(id => ({
-          id: id,
-          score: studentsScores[id].score,
-          time: studentsScores[id].time
-        }));
-
-        rankList.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score; // الأكثر درجات أولاً
-          return a.time - b.time; // الأقل وقتاً أولاً
-        });
-
-        // نلاقي ترتيب الطالب بتاعنا
-        const rankIndex = rankList.findIndex(s => s.id === studentId);
-        if (rankIndex !== -1) {
-          document.getElementById("stat-rank").textContent = `المركز ${rankIndex + 1} من ${rankList.length}`;
-        } else {
-          document.getElementById("stat-rank").textContent = "غير مصنف";
-        }
-
-      } catch (error) {
-        console.error(error);
-      }
+        const ref = collection(db, "leaderboards", studentGrade, "students");
+        const me = await getDoc(doc(db, "leaderboards", studentGrade, "students", studentId));
+        const el = document.getElementById("stat-rank");
+        if (!me.exists()) { el.textContent = "غير مصنف"; return; }
+        const [above, all] = await Promise.all([getCountFromServer(query(ref, where("score", ">", me.data().score))), getCountFromServer(ref)]);
+        el.textContent = `المركز ${above.data().count + 1} من ${all.data().count}`;
+      } catch (error) { console.error(error); }
     }
 
-    // 6. تحميل التصنيف العالمي (لكل مادة)
-    window.loadLeaderboard = async () => {
-      const subject = document.getElementById("leaderboard-subject").value;
+    // 6. أول 10 في السنة
+    async function loadLeaderboard() {
       const tbody = document.getElementById("leaderboard-table-body");
-      
-      if (!subject) return;
-
-      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;">جاري تحميل التصنيف...</td></tr>`;
-
-      try {
-        // نجيب نتائج المادة دي في السنة دي
-        const q = query(
-          collection(db, "results"), 
-          where("studentGrade", "==", studentGrade),
-          where("subject", "==", subject)
-        );
-        const snap = await getDocs(q);
-
-        if (snap.empty) {
-          tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--text-muted);">لا توجد نتائج لهذه المادة حتى الآن.</td></tr>`;
-          return;
-        }
-
-        // تجميع درجات كل طالب في المادة دي
-        const subjectScores = {};
-        snap.forEach(doc => {
-          const data = doc.data();
-          if (!subjectScores[data.studentId]) {
-            subjectScores[data.studentId] = { name: data.studentName, score: 0, time: 0 };
-          }
-          subjectScores[data.studentId].score += data.score;
-          subjectScores[data.studentId].time += (data.timeTaken || 0);
-        });
-
-        // تحويلها لمصفوفة وترتيبها
-        let leaderboard = Object.values(subjectScores);
-        leaderboard.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score;
-          return a.time - b.time;
-        });
-
-        tbody.innerHTML = "";
-        // نعرض أول 10 طلاب
-        leaderboard.slice(0, 10).forEach((student, index) => {
-          const timeMins = Math.floor(student.time / 60);
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td><span class="rank-badge">#${index + 1}</span></td>
-            <td style="font-weight: bold; color: #fff;">${esc(student.name)}</td>
-            <td><span class="score-badge">${student.score} درجة</span></td>
-            <td style="color: var(--text-muted);">${timeMins} دقيقة</td>
-          `;
-          tbody.appendChild(tr);
-        });
-
-      } catch (error) {
-        console.error(error);
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: #ef4444;">حدث خطأ في تحميل التصنيف.</td></tr>`;
-      }
-    };
+      const snap = await getDocs(query(collection(db, "leaderboards", studentGrade, "students"), orderBy("score", "desc"), limit(10)));
+      tbody.innerHTML = snap.docs.map((d, i) => `<tr><td><span class="rank-badge">#${i + 1}</span></td><td style="font-weight:bold;color:#fff">${esc(d.data().name)}</td><td><span class="score-badge">${Number(d.data().score) || 0}</span></td><td style="color:var(--text-muted)">${Number(d.data().examCount) || 0}</td></tr>`).join('') || '<tr><td colspan="4" style="text-align:center">لسه مفيش تصنيف</td></tr>';
+    }
 
     // تشغيل الدالة أول ما الصفحة تفتح
-    loadStudentData();
+    parentSignIn().then(() => { loadStudentData(); loadLeaderboard().catch(console.error); });
   </script>
 </body>
 </html>

@@ -160,7 +160,7 @@
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const email = document.getElementById('email').value;
+      const email = document.getElementById('email').value.trim();
       const password = document.getElementById('password').value;
       const btn = document.getElementById('login-btn');
       
@@ -170,19 +170,33 @@
 
       try {
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
-        if (!(await getDoc(doc(db, "users", userCredential.user.uid))).exists()) { await signOut(auth); throw { madar: "الحساب ده اتمسح من المنصة. تواصل مع المعلم." }; }
+        let userDoc;
+        try {
+          userDoc = await getDoc(doc(db, "users", userCredential.user.uid));
+        } catch (profileError) {
+          // لا نترك جلسة دخول جزئية إذا تعذر التأكد من ملف الطالب.
+          await signOut(auth);
+          throw { madar: "تم التحقق من كلمة المرور، لكن تعذر تحميل بيانات الطالب. تأكد من الاتصال وحاول مرة أخرى." };
+        }
+
+        if (!userDoc.exists()) {
+          await signOut(auth);
+          throw { madar: "الحساب ده مش مربوط بملف طالب على المنصة. تواصل مع المعلم." };
+        }
+
         const studentName = userCredential.user.displayName || "طالب";
-        
-        Swal.fire({ 
-            icon: 'success', 
-            title: `أهلاً بك يا ${studentName} في منصة مدار!`, 
-            timer: 2000, 
-            showConfirmButton: false, 
-            background: '#12121f', color: '#fff' 
+        Swal.fire({
+          icon: 'success',
+          title: 'تم تسجيل الدخول بنجاح',
+          text: `أهلاً بك يا ${studentName} في منصة مدار!`,
+          timer: 2000,
+          showConfirmButton: false,
+          background: '#12121f', color: '#fff'
         }).then(() => { window.location.href = "dashboard.html"; });
 
       } catch (error) {
-        Swal.fire({ icon: 'error', title: 'عفواً', text: error.madar || 'إيميل أو كلمة مرور غير صحيحة', background: '#12121f', color: '#fff' });
+        const message = error.madar || 'الإيميل أو كلمة المرور غير صحيحة، أو تعذر الاتصال بالخدمة.';
+        Swal.fire({ icon: 'error', title: 'عفواً', text: message, background: '#12121f', color: '#fff' });
         btn.disabled = false;
         document.getElementById('btn-text').textContent = "دخول للمنصة 🚀";
         document.getElementById('btn-spinner').style.display='none';
