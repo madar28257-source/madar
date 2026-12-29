@@ -1,4 +1,5 @@
 import { auth, db } from "../firebase.js";
+import { syncProfile } from "./profile-sync.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { doc, getDoc, updateDoc, collection, query, where, getDocs, addDoc, serverTimestamp, arrayUnion, increment, arrayRemove } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -13,6 +14,7 @@ onAuthStateChanged(auth, async (user) => {
 
   if (userDoc.exists()) {
     currentUserData = { id: user.uid, ...userDoc.data() };
+    await syncProfile(user.uid, currentUserData);
     
     if (currentUserData.teamId) {
       loadTeamData(currentUserData.teamId);
@@ -131,9 +133,10 @@ async function renderMembers(memberIds, leaderId) {
     container.innerHTML = "جاري تحميل الأعضاء...";
 
     try {
-        let html = "";
+        let html = "", total = 0;
         for (const uid of memberIds) {
-            const userDoc = await getDoc(doc(db, "users", uid));
+            const userDoc = await getDoc(doc(db, "profiles", uid));
+            if (userDoc.exists()) total += Number(userDoc.data().xp) || 0;
             let name = userDoc.exists() ? userDoc.data().name : "طالب";
             let isLeader = (uid === leaderId);
             
@@ -151,6 +154,7 @@ async function renderMembers(memberIds, leaderId) {
             `;
         }
         container.innerHTML = html;
+        document.getElementById('display-team-xp').textContent = total;
     } catch (error) {
         console.error("Error loading members:", error);
         container.innerHTML = "حدث خطأ في تحميل الأعضاء.";
@@ -178,7 +182,7 @@ window.kickMember = async (memberUid, memberName) => {
                 const teamData = teamSnap.data();
                 
                 // حساب نقاط العضو اللي بيتطرد عشان ننقصها من الفريق (اختياري)
-                const kickedUserSnap = await getDoc(doc(db, "users", memberUid));
+                const kickedUserSnap = await getDoc(doc(db, "profiles", memberUid));
                 const kickedUserXP = kickedUserSnap.exists() ? (kickedUserSnap.data().xp || 0) : 0;
 
                 await updateDoc(teamRef, {

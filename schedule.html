@@ -130,6 +130,7 @@
       } else { window.location.href = "index.html"; }
     });
 
+    const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
     async function loadSchedule(uid, userData) {
       try {
         let q = query(collection(db, "exams"), where("gradeLevel", "==", userData.gradeLevel));
@@ -168,8 +169,8 @@
           card.innerHTML = `
             <div class="schedule-dot"></div>
             <div class="schedule-date"><div class="month">أُضيف</div><div class="day">${day}</div><div class="month">${month}</div></div>
-            <div class="schedule-info"><span class="subject-badge">${exam.subject}</span><h3>${exam.title}</h3><div class="schedule-meta"><span>⏱️ المدة: ${exam.duration} دقيقة</span><span>⭐ الدرجة: ${exam.totalMarks}</span><span>📝 الأسئلة: ${exam.questions.length}</span></div></div>
-            ${isSolved ? `<div class="btn-done">تم التسليم ✅</div>` : locked.has(exam.id) ? `<div class="btn-done">🔒 حل اللي قبله الأول</div>` : `<a href="exam.html?examId=${exam.id}&name=${encodeURIComponent(exam.subject)}" class="btn-start-schedule">دخول الاختبار</a>`}
+            <div class="schedule-info"><span class="subject-badge">${esc(exam.subject)}</span><h3>${esc(exam.title)}</h3><div class="schedule-meta"><span>⏱️ المدة: ${esc(exam.duration)} دقيقة</span><span>⭐ الدرجة: ${esc(exam.totalMarks)}</span><span>📝 الأسئلة: ${exam.questions.length}</span></div></div>
+            ${isSolved ? `<div class="btn-done">تم التسليم ✅</div>` : locked.has(exam.id) ? `<div class="btn-done">🔒 حل اللي قبله الأول</div>` : `<a href="exam.html?examId=${encodeURIComponent(exam.id)}&name=${encodeURIComponent(exam.subject)}" class="btn-start-schedule">دخول الاختبار</a>`}
           `;
           container.appendChild(card);
         });

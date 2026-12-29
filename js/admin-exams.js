@@ -21,7 +21,7 @@ onAuthStateChanged(auth, async (user) => {
     adminSnap.forEach((doc) => {
         const data = doc.data();
         if (data.email && data.email.trim().toLowerCase() === cleanEmail) {
-            if (data.role === 'super_admin' || cleanEmail === "mohamed7@gmail.com") {
+            if (data.role === 'super_admin') {
                 isSuperAdmin = true;
                 allowedGrades = ["all"];
             } else {
@@ -30,7 +30,7 @@ onAuthStateChanged(auth, async (user) => {
         }
     });
 
-    picker = mountPicker({ grade: 'exam-grade', subject: 'exam-subject', allowed: cleanEmail === "mohamed7@gmail.com" ? ["all"] : allowedGrades });
+    picker = mountPicker({ grade: 'exam-grade', subject: 'exam-subject', allowed: allowedGrades });
     loadData(); 
   } else { 
     window.location.href = "../index.html"; 
@@ -100,10 +100,20 @@ window.manageExam = (examId) => {
   examResults.sort((a, b) => { if (b.score !== a.score) return b.score - a.score; return (a.timeTaken || 0) - (b.timeTaken || 0); });
   
   let tableHTML = `<div style="text-align:center; margin-bottom:15px;"><h3 style="color:#fff;">${esc(exam.title)}</h3><p style="color:var(--text-muted); font-size:0.9rem;">${esc(exam.subject)} - ${examResults.length} طالب</p></div><table class="leaderboard-table"><thead><tr><th>الترتيب</th><th>الطالب</th><th>الدرجة</th><th>الوقت</th><th>خروج</th><th>المقالي</th></tr></thead><tbody>`;
+  // الدرجة المتخزنة لازم تطابق إجابات الطالب (الحساب بيحصل على جهازه)
+  const suspicious = (r) => {
+    if (!r.answers || !Array.isArray(exam.questions)) return false;
+    let expected = 0;
+    exam.questions.forEach((q, i) => {
+      if (q.type !== 'essay') { if (r.answers[i] === q.correct) expected += Number(q.points) || 0; }
+      else { const a = (r.studentAnswers || [])[i]; if (a && a.graded) expected += Math.min(Number(a.pointsEarned) || 0, Number(q.points) || 0); }
+    });
+    return Math.abs(expected - (Number(r.score) || 0)) > 0.01;
+  };
   examResults.forEach((res, index) => {
     let timeTakenStr = "غير محدد";
     if (res.timeTaken) { const mins = Math.floor(res.timeTaken / 60); const secs = res.timeTaken % 60; timeTakenStr = `${mins} دقيقة و ${secs} ثانية`; }
-    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}</td><td class="time">${timeTakenStr}</td><td>${Number(res.violations) || 0}</td><td>${(res.studentAnswers || []).some(a => a.type === 'essay') ? `<button class="btn-manage" onclick="gradeEssays('${res.id}')">${res.studentAnswers.some(a => a.graded) ? 'عدّل' : 'صحّح'}</button>` : '-'}</td></tr>`;
+    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}${suspicious(res) ? ' <span title="الدرجة مش مطابقة للإجابات" style="color:#ef4444">⚠️</span>' : ''}</td><td class="time">${timeTakenStr}</td><td>${Number(res.violations) || 0}</td><td>${(res.studentAnswers || []).some(a => a.type === 'essay') ? `<button class="btn-manage" data-id="${esc(res.id)}" onclick="gradeEssays(this.dataset.id)">${res.studentAnswers.some(a => a.graded) ? 'عدّل' : 'صحّح'}</button>` : '-'}</td></tr>`;
   });
   tableHTML += `</tbody></table>`;
   Swal.fire({ html: tableHTML, width: 600, background: '#12121f', showCloseButton: true, confirmButtonText: 'إغلاق', confirmButtonColor: '#7c3aed' });
@@ -155,6 +165,7 @@ document.getElementById("save-exam-btn").addEventListener("click", async () => {
   const { gradeLevel: grade, system, track, subject } = picker.get();
   const title = document.getElementById("exam-title").value.trim();
   const duration = parseInt(document.getElementById("exam-duration").value);
+  if (!(duration > 0)) { Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اكتب مدة الامتحان بالدقايق', background: '#12121f', color: '#fff' }); return; }
 
   if ((!editingId && (!grade || !subject)) || !title) { Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اختر السنة، المادة، والعنوان', background: '#12121f', color: '#fff' }); return; }
   

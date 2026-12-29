@@ -8,12 +8,6 @@ onAuthStateChanged(auth, async (user) => {
     document.getElementById("admin-name").textContent = user.displayName || "الأدمن";
     const cleanEmail = user.email.trim().toLowerCase();
 
-    // 🔥 حل الطوارئ: إنت (mohamed7) هتخش علطول
-    if (cleanEmail === "mohamed7@gmail.com") {
-        document.getElementById("admins-tab").style.display = "flex";
-        loadAdmins();
-        return; // وقف هنا ومتطلعش بره
-    }
 
     // لو حد تاني، نشوف هو super_admin ولا لأ
     try {

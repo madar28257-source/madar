@@ -11,7 +11,7 @@ new ResizeObserver(()=>{const w=el.clientWidth,h=el.clientHeight;if(!w)return;R.
 R.setAnimationLoop(()=>{if(el.clientWidth)R.render(S,C)});return{S,C,dom:R.domElement}}catch{el.textContent='تعذر تشغيل العرض ثلاثي الأبعاد';return{S,C}}}
 
 // الخريطة
-const m=stage(q('#mview'),[0,17,13]),land=new T.TextureLoader().load('map.png'),side=mat('#3a2f18');land.colorSpace=T.SRGBColorSpace;
+const m=stage(q('#mview'),[0,17,13]),land=new T.TextureLoader().load('labs/map.png'),side=mat('#3a2f18');land.colorSpace=T.SRGBColorSpace;
 m.S.add(new T.Mesh(new T.BoxGeometry(20.8,.4,10.4),[side,side,mat('#ffffff',{map:land}),side,side,side]));
 const PL=[['الجيزة',31.13,29.98,0,'أهرامات خوفو وخفرع ومنكاورع وأبو الهول.'],['طيبة (الأقصر)',32.64,25.7,0,'عاصمة الدولة الحديثة، وفيها معبد الكرنك.'],['رشيد',30.42,31.4,0,'عُثر فيها على حجر رشيد سنة 1799.'],['الإسكندرية',29.9,31.2,0,'أسسها الإسكندر الأكبر وصارت عاصمة البطالمة.'],['أثينا',23.73,37.97,1,'اشتهرت بالديمقراطية، وفيها الأكروبوليس.'],['أوليمبيا',21.63,37.64,1,'مقر الألعاب الأولمبية القديمة.'],['إسبرطة',22.43,37.07,1,'اشتهرت بنظامها العسكري.'],['روما',12.5,41.9,2,'عاصمة الجمهورية ثم الإمبراطورية.'],['قرطاج',10.32,36.85,2,'منافسة روما، ودمرتها روما سنة 146 ق.م.']];
 let tag;

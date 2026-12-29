@@ -226,6 +226,7 @@
 
   <script type="module">
     import { auth, db } from "./firebase.js";
+    import { syncProfile } from "./js/profile-sync.js";
     import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
     import { doc, getDoc, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
@@ -260,6 +261,7 @@
           if (!userDoc.exists()) { await signOut(auth); window.location.href = "index.html"; return; }
           if (userDoc.exists()) {
             currentUserData = userDoc.data();
+            syncProfile(user.uid, currentUserData);
             
             document.getElementById("hero-name").textContent = currentUserData.name;
             const userXP = currentUserData.xp || 0;
@@ -406,7 +408,7 @@
     });
   </script>
 
-  <script type="module" src="js/ai-assistant.js?v=3"></script>
+  <script type="module" src="js/ai-assistant.js?v=4"></script>
 
   <script>
     if ('serviceWorker' in navigator) {

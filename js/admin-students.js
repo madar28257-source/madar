@@ -1,6 +1,6 @@
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { collection, query, where, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { setDoc, serverTimestamp, collection, query, where, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 
 let allStudents = []; 
@@ -29,10 +29,6 @@ onAuthStateChanged(auth, async (user) => {
             }
         });
 
-        if (cleanEmail === "mohamed7@gmail.com") {
-            isSuperAdmin = true;
-            allowedGrades = ["all"];
-        }
 
         // إخفاء التابات اللي مش من حقه يشوفها
         if (!isSuperAdmin) {
@@ -127,6 +123,7 @@ window.deleteStudent = async (userId, userName) => {
   }).then(async (result) => {
     if (result.isConfirmed) {
       try {
+        await setDoc(doc(db, "banned", userId), { name: String(userName || ''), at: serverTimestamp() });   // ميقدرش يعمل الملف تاني
         await deleteDoc(doc(db, "users", userId));
         Swal.fire({ icon: 'success', title: 'تمت الإزالة', text: 'تم حذف بيانات الطالب من المنصة.', background: '#12121f', color: '#fff' }).then(() => {
           loadStudents(); 

@@ -6,7 +6,7 @@
     // المعمل الكيميائي للعلوم فقط
     const s = new URLSearchParams(location.search).get('subject');
     if (s && !["الكيمياء","العلوم المتكاملة","العلوم"].includes(s))
-      location.replace((["التاريخ","الدراسات الاجتماعية"].includes(s) ? "labs/history.html" : "labs/soon.html") + location.search);
+      location.replace((["التاريخ","الدراسات الاجتماعية"].includes(s) ? "history.html" : "labs/soon.html") + location.search);
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>تايكون المعمل الكيميائي — MADAR</title>
@@ -412,7 +412,7 @@
     </div>
   </div>
 
-  <script type="module" src="js/lab.js?v=20261227d"></script>
+  <script type="module" src="js/lab.js?v=20261229a"></script>
   <script>
     // زر الخروج من اللعبة مع حفظ التقدم
     document.getElementById('exit-game-btn')?.addEventListener('click', () => {

@@ -7,6 +7,7 @@ import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 import { collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 import { generate, safeHtml, AIError } from "./ai-client.js";
+import { FEATURES } from "./features.js";
 
 const generateBtn = document.getElementById("generate-btn");
 const loadingDiv = document.getElementById("loading");
@@ -53,6 +54,8 @@ function summarize(results) {
 function alertBox(options) {
   return Swal.fire({ background: "#12121f", color: "#fff", ...options });
 }
+
+if (!FEATURES.ai) { generateBtn.disabled = true; generateBtn.textContent = "المخطط الذكي متوقف حالياً"; }
 
 generateBtn.addEventListener("click", async () => {
   generateBtn.style.display = "none";

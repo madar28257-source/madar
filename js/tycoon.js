@@ -13,6 +13,7 @@ import {
 } from './tycoon-data.js?v=20261223a';
 import { formatMoney } from './leaderboard.js?v=20261227d';
 import { createVoiceChat } from './voice-room.js?v=20261223a';
+import { FEATURES } from './features.js';
 
 // رقم الإصدار: بيظهر في نافذة العالم عشان تتأكدوا إنكم على نفس النسخة
 const TYCOON_BUILD = '20261227e';
@@ -675,6 +676,7 @@ function createRemoteHouse(partIndex, floorSteps, nameText) {
 
 // واجهة شات عامة زي روبلكس — موضوعة أسفل اليسار عشان ما تغطيش أسماء الآلات
 function initWorldChatUI({ getWorldId, getPlayerName, onNet, dbFetch, uid }) {
+  if (!FEATURES.chat) return { sync: async () => {}, reset: () => {} };
   if (document.getElementById('roblox-chat-box')) return { sync: async () => {} };
 
   const style = document.createElement('style');
@@ -1440,8 +1442,8 @@ export function createTycoonSystem({
     });
     q('#rw-join').addEventListener('click', async () => {
       const code = String(codeEl.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-      if (code.length < 3) {
-        onToast?.('اكتب كود من 3 حروف أو أرقام على الأقل');
+      if (code.length < 5) {
+        onToast?.('اكتب كود من 5 حروف أو أرقام على الأقل');
         return;
       }
       codeEl.value = code;

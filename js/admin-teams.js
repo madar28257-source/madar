@@ -18,9 +18,10 @@ async function loadTeams() {
   try {
     // 1. جلب كل الطلاب عشان نربط الـ ID بالاسم
     const usersSnap = await getDocs(collection(db, "users"));
-    const usersMap = {};
+    const usersMap = {}, xpMap = {};
     usersSnap.forEach(doc => {
         usersMap[doc.id] = doc.data().name || "طالب";
+        xpMap[doc.id] = Number(doc.data().xp) || 0;
     });
 
     // 2. جلب كل الفرق
@@ -32,6 +33,7 @@ async function loadTeams() {
     });
 
     // 3. ترتيب الفرق حسب الـ XP
+    teamsArray.forEach(t => t.totalXP = (t.members || []).reduce((sum, id) => sum + (xpMap[id] || 0), 0));
     teamsArray.sort((a, b) => (b.totalXP || 0) - (a.totalXP || 0));
 
     tbody.innerHTML = "";
@@ -60,7 +62,7 @@ async function loadTeams() {
             <td style="font-weight:bold; font-size:1.1rem; color: ${index < 3 ? '#f59e0b' : '#fff'};">${rankDisplay}</td>
             <td class="student-name">${esc(team.teamName)}</td>
             <td style="direction: ltr; text-align: center; color: var(--accent); font-weight:bold;">${esc(team.inviteCode)}</td>
-            <td><span class="score-badge pass" style="font-size:1.1rem;">${team.totalXP || 0} XP</span></td>
+            <td><span class="score-badge pass" style="font-size:1.1rem;">${Number(team.totalXP) || 0} XP</span></td>
             <td style="text-align:center;">${team.members.length}</td>
             <td style="color: var(--text-muted); font-size: 0.85rem; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${memberNames}">${memberNames}</td>
         `;

@@ -4,6 +4,7 @@
 // المفتاح والنماذج في js/ai-config.js ، والاتصال في js/ai-client.js
 
 import { generate, AIError, renderRichText } from "./ai-client.js";
+import { FEATURES } from "./features.js";
 
 const SYSTEM_PROMPT = `أنت «مساعد مدار الذكي»، مساعد تعليمي لطلاب المدارس في مصر على منصة «مدار».
 - أجب دائمًا بالعربية المبسطة وبأسلوب ودود ومشجع.
@@ -24,7 +25,10 @@ const sendBtn = document.getElementById("ai-send-btn");
 const input = document.getElementById("ai-input");
 const messages = document.getElementById("ai-messages");
 
-if (toggleBtn && chatBox && closeBtn && sendBtn && input && messages) {
+if (!FEATURES.ai) {
+  toggleBtn?.remove();
+  chatBox?.remove();
+} else if (toggleBtn && chatBox && closeBtn && sendBtn && input && messages) {
   init();
 }
 

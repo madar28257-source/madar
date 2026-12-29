@@ -42,4 +42,4 @@ show('مصر القديمة');
 new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;if(!w)return;R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix()}).observe(view);
 R.setAnimationLoop(()=>{O.update();if(view.clientWidth)R.render(S,C)});
 }catch(e){info.textContent='تعذر تشغيل العرض ثلاثي الأبعاد. تأكد من الإنترنت ودعم WebGL ثم أعد تحميل الصفحة.'}
-</script><script type="module" src="labs/history-3d.js"></script></body></html>
+</script><script type="module" src="labs/history-3d.js?v=2"></script></body></html>

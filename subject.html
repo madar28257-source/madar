@@ -109,6 +109,7 @@
     import { collection, query, where, getDocs, doc, getDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
     let currentUserData = null;
+    const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 
     onAuthStateChanged(auth, async (user) => {
       if (!user) { window.location.href = "index.html"; return; }
@@ -129,7 +130,7 @@
           // لما يدوس عليه، ننقله لصفحة المعمل ونبعت اسم المادة في الرابط
           labBtn.onclick = () => {
             const page = ["التاريخ", "الدراسات الاجتماعية"].includes(subjectName) ? "history.html"
-              : ["الكيمياء", "العلوم المتكاملة", "العلوم"].includes(subjectName) ? "lab.html" : "soon.html";
+              : ["الكيمياء", "العلوم المتكاملة", "العلوم"].includes(subjectName) ? "lab.html" : "labs/soon.html";
             window.location.href = `${page}?subject=${encodeURIComponent(subjectName)}`;
           };
         }
@@ -210,10 +211,10 @@
             card.className = "exam-card";
             if (isSolved) {
               // لو هو متحل، نعرض الدرجة
-              actionHTML = `<div class="score-box"><span class="score-title">الدرجة</span><span class="score-value">${resultData.score} / ${resultData.totalMarks}</span></div>`;
+              actionHTML = `<div class="score-box"><span class="score-title">الدرجة</span><span class="score-value">${esc(resultData.score)} / ${esc(resultData.totalMarks)}</span></div>`;
             } else {
               // لو هو اللي عليه الدور، نعرض زرار البدء ونقفل اللي بعده
-              actionHTML = `<a href="exam.html?examId=${exam.id}&name=${encodeURIComponent(subject)}" class="btn-start">بدء الاختبار</a>`;
+              actionHTML = `<a href="exam.html?examId=${encodeURIComponent(exam.id)}&name=${encodeURIComponent(subject)}" class="btn-start">بدء الاختبار</a>`;
               isPreviousSolved = false; // 🔥 قفلنا باقي الامتحانات
             }
           }
@@ -221,11 +222,11 @@
           card.innerHTML = `
             <div class="exam-info">
               <div>
-                <h3>${exam.title}</h3>
+                <h3>${esc(exam.title)}</h3>
                 <div class="exam-meta">
-                  <span>⏱️ ${exam.duration} دقيقة</span>
+                  <span>⏱️ ${esc(exam.duration)} دقيقة</span>
                   <span>📝 ${exam.questions.length} أسئلة</span>
-                  <span>⭐ ${exam.totalMarks} درجة</span>
+                  <span>⭐ ${esc(exam.totalMarks)} درجة</span>
                 </div>
               </div>
             </div>

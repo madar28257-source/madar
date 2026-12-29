@@ -18,7 +18,7 @@ onAuthStateChanged(auth, async (user) => {
     adminSnap.forEach((doc) => {
         const data = doc.data();
         if (data.email && data.email.trim().toLowerCase() === cleanEmail) {
-            if (data.role === 'super_admin' || cleanEmail === "mohamed7@gmail.com") {
+            if (data.role === 'super_admin') {
                 isSuper = true; allowedGrades = ["all"];
             } else {
                 allowedGrades = Array.isArray(data.gradeLevel) ? data.gradeLevel : [data.gradeLevel];
@@ -27,7 +27,7 @@ onAuthStateChanged(auth, async (user) => {
     });
 
     // قفل السنة للمدرس
-    picker = mountPicker({ grade: 'book-grade', subject: 'book-subject', allowed: cleanEmail === "mohamed7@gmail.com" ? ["all"] : allowedGrades });
+    picker = mountPicker({ grade: 'book-grade', subject: 'book-subject', allowed: allowedGrades });
 
     loadExistingBooks();
   } else {

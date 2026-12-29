@@ -44,7 +44,7 @@
 
   <script type="module">
     import { auth } from "./firebase.js";
-    import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+    import { signInWithEmailAndPassword, sendEmailVerification } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 
     document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -55,7 +55,13 @@
       btn.disabled = true; btn.textContent = "جاري التحقق...";
 
       try {
-        await signInWithEmailAndPassword(auth, email, password);
+        const { user } = await signInWithEmailAndPassword(auth, email, password);
+        await user.reload();
+        if (!user.emailVerified) {
+          let sent = true;
+          try { await sendEmailVerification(user); } catch (_) { sent = false; }
+          await Swal.fire({ icon: 'warning', title: 'أكّد إيميلك', text: sent ? 'بعتنالك رسالة تأكيد (بص في Spam). دوس على اللينك، وبعدين ادخل من هنا تاني.' : 'مقدرناش نبعت رسالة التأكيد دلوقتي. استنى شوية وادخل تاني.', background: '#12121f', color: '#fff' });
+        }
         // لو نجح، يروح على طول لوحة التحكم
         window.location.href = "admin/admin.html";
       } catch (error) {

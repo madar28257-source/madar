@@ -126,7 +126,7 @@
     import "./js/exam-guard.js?v=1";   // حماية الامتحان من الغش
     import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
     // 🔥 ضفنا increment عشان نزود الصناديق
-    import { doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+    import { doc, getDoc, getDocFromServer, setDoc, collection, query, where, getDocs, serverTimestamp, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
     let examData = null;
     let currentQuestionIndex = 0;
@@ -140,6 +140,11 @@
     let startTime = null; 
     let currentBossHP = 100;
     let saveKey = null;
+    let attemptRef = null;        // محاولة الامتحان على السيرفر
+    let durationSec = 0;
+    let pendingSave = false;
+    const lockedChoice = {};      // اختيار بيتأكد دلوقتي ومينفعش يتغير
+    const clean = v => String(v ?? '').replace(/[<>&"']/g, '').slice(0, 80);
     const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
     // حفظ حالة الامتحان عشان الـ Refresh ميبدأش من الأول
     const persist = () => { if (!saveKey || window.__resultSaved) return; try { localStorage.setItem(saveKey, JSON.stringify({ start: startTime, answers: userAnswers, evaluated: evaluatedQuestions, violations: window.examGuard ? window.examGuard.violations : 0 })); } catch {} };
@@ -193,18 +198,21 @@
           userAnswers = new Array(examData.questions.length).fill(null);
           evaluatedQuestions = new Array(examData.questions.length).fill(false);
           totalExamMarks = examData.questions.reduce((sum, q) => sum + (q.type === 'essay' ? 0 : q.points), 0);
-          timeLeft = examData.duration * 60;
-          startTime = Date.now(); 
-          
+          durationSec = (Number(examData.duration) > 0 ? Number(examData.duration) : 30) * 60;
+
+          // وقت البداية والإجابات المؤكدة محفوظين على السيرفر، فمفيش متصفح تاني يبدأ من الأول
+          const attempt = await openAttempt(user.uid);
+          startTime = Date.now() - (attempt.lastSeenAt.toMillis() - attempt.startedAt.toMillis());
+          timeLeft = Math.max(0, Math.round(durationSec - (Date.now() - startTime) / 1000));
+
           calculateDamagePerQuestion();
           saveKey = `madar_exam_${user.uid}_${currentExamId}`;
           let saved = null; try { saved = JSON.parse(localStorage.getItem(saveKey)); } catch {}
-          if (saved) {
-            startTime = saved.start; userAnswers = saved.answers; evaluatedQuestions = saved.evaluated;
-            examData.questions.forEach((q, i) => { if (evaluatedQuestions[i] && userAnswers[i] === q.correct) currentBossHP -= damagePerQuestion[i]; });
-            currentBossHP = Math.max(0, currentBossHP);
-            bossHealthFill.style.width = `${currentBossHP}%`; bossHpText.textContent = `${Math.round(currentBossHP)}%`;
-          }
+          if (saved && Array.isArray(saved.answers)) userAnswers = userAnswers.map((v, i) => saved.answers[i] ?? v);
+          Object.entries(attempt.answers || {}).forEach(([i, v]) => { userAnswers[i] = v; evaluatedQuestions[i] = true; });
+          examData.questions.forEach((q, i) => { if (evaluatedQuestions[i] && userAnswers[i] === q.correct) currentBossHP -= damagePerQuestion[i]; });
+          currentBossHP = Math.max(0, currentBossHP);
+          bossHealthFill.style.width = `${currentBossHP}%`; bossHpText.textContent = `${Math.round(currentBossHP)}%`;
 
           loadingScreen.style.opacity = '0';
           setTimeout(() => {
@@ -226,6 +234,28 @@
         .then(() => window.location.href = `subject.html?name=${encodeURIComponent(currentSubjectName)}`);
       }
     });
+
+    async function openAttempt(uid) {
+      attemptRef = doc(db, "attempts", `${uid}_${currentExamId}`);
+      const snap = await getDoc(attemptRef);
+      if (!snap.exists()) {
+        await setDoc(attemptRef, { studentId: uid, examId: currentExamId, startedAt: serverTimestamp(), lastSeenAt: serverTimestamp(), answers: {} });
+      } else {
+        await updateDoc(attemptRef, { lastSeenAt: serverTimestamp() });
+      }
+      return (await getDocFromServer(attemptRef)).data();
+    }
+
+    // بيثبّت الإجابات على السيرفر قبل ما نظهر الصح
+    async function lockAnswers(map) {
+      const patch = {};
+      Object.entries(map).forEach(([i, v]) => { patch[`answers.${i}`] = v; });
+      if (!Object.keys(patch).length) return;
+      let timer;
+      try {
+        await Promise.race([updateDoc(attemptRef, patch), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 10000); })]);
+      } finally { clearTimeout(timer); }
+    }
 
     let damagePerQuestion = [];
     function calculateDamagePerQuestion() {
@@ -287,7 +317,7 @@
     }
 
     window.selectOption = (index) => {
-        if (evaluatedQuestions[currentQuestionIndex]) return;
+        if (evaluatedQuestions[currentQuestionIndex] || lockedChoice[currentQuestionIndex] !== undefined) return;
         userAnswers[currentQuestionIndex] = index;
         const options = document.querySelectorAll('.option-item');
         options.forEach((opt, i) => {
@@ -296,29 +326,33 @@
         });
     };
 
-    window.nextQuestion = () => {
-        const q = examData.questions[currentQuestionIndex];
-        
-        if (!evaluatedQuestions[currentQuestionIndex] && q.type === 'mcq') {
-            if (userAnswers[currentQuestionIndex] === null) {
+    window.nextQuestion = async () => {
+        if (pendingSave) return;
+        const qi = currentQuestionIndex;
+        const q = examData.questions[qi];
+
+        if (!evaluatedQuestions[qi] && q.type === 'mcq') {
+            const selected = userAnswers[qi];
+            if (selected === null) {
                 Swal.fire({ icon: 'warning', title: 'تنبيه', text: 'اختر إجابة أولاً قبل الانتقال!', background: '#12121f', color: '#fff' });
                 return;
             }
-            evaluatedQuestions[currentQuestionIndex] = true;
+            pendingSave = true; lockedChoice[qi] = selected; btnNext.disabled = true;
+            try {
+                await lockAnswers({ [qi]: selected });
+            } catch (error) {
+                console.warn('lock answer:', error);
+                if (error.code === 'permission-denied') { window.location.reload(); return; }
+                Swal.fire({ icon: 'warning', title: 'النت ضعيف', text: 'إجابتك لسه متسجلتش. اضغط "تأكيد والانتقال" تاني.', background: '#12121f', color: '#fff' });
+                return;
+            } finally {
+                pendingSave = false; btnNext.disabled = false;
+            }
+            evaluatedQuestions[qi] = true;
             persist();
-            const selected = userAnswers[currentQuestionIndex];
-            const options = document.querySelectorAll('.option-item');
-            
-            options.forEach((opt, i) => {
-                opt.classList.add('disabled');
-                opt.onclick = null;
-                opt.classList.remove('selected');
-                if (i === q.correct) opt.classList.add('correct-answer');
-                else if (i === selected) opt.classList.add('wrong-answer');
-            });
-
-            if (selected === q.correct) attackBoss(currentQuestionIndex);
-            return; 
+            if (currentQuestionIndex === qi) renderQuestion();
+            if (selected === q.correct) attackBoss(qi);
+            return;
         }
 
         if (currentQuestionIndex < examData.questions.length - 1) {
@@ -350,7 +384,7 @@
     function startTimer() {
       if (window.examGuard) window.examGuard.start();   // تشغيل حماية الغش من أول لحظة
       timerInterval = setInterval(() => {
-        timeLeft = Math.max(0, Math.round(examData.duration * 60 - (Date.now() - startTime) / 1000));
+        timeLeft = Math.max(0, Math.round(durationSec - (Date.now() - startTime) / 1000));
         persist();
         const minutes = Math.floor(timeLeft / 60);
         const seconds = timeLeft % 60;
@@ -418,14 +452,24 @@
       const percentage = totalExamMarks ? Math.round((studentScore / totalExamMarks) * 100) : 0;
       
       try {
+        // نثبّت أي إجابة اختيار لسه متأكدتش (زي آخر سؤال)
+        const rest = {};
+        examData.questions.forEach((q, i) => { if (q.type === 'mcq' && !evaluatedQuestions[i] && userAnswers[i] !== null) rest[i] = userAnswers[i]; });
+        await lockAnswers(rest);
+
+        const answers = {};
+        examData.questions.forEach((q, i) => { if (q.type === 'mcq' && userAnswers[i] !== null) answers[i] = userAnswers[i]; });
+
         const userDocRef = doc(db, "users", auth.currentUser.uid);
         const userDocSnap = await getDoc(userDocRef);
         const studentGrade = userDocSnap.exists() ? userDocSnap.data().gradeLevel : "unknown";
 
-        if (!window.__resultSaved) await addDoc(collection(db, "results"), {
+        // رقم النتيجة ثابت: نتيجة واحدة لكل طالب في كل امتحان
+        if (!window.__resultSaved) await setDoc(doc(db, "results", `${auth.currentUser.uid}_${currentExamId}`), {
+          answers: answers,
           violations: guardViolations,
-          studentId: auth.currentUser.uid, studentName: auth.currentUser.displayName || "طالب", studentGrade: studentGrade, 
-          examId: currentExamId, examTitle: examData.title, subject: currentSubjectName,
+          studentId: auth.currentUser.uid, studentName: clean(auth.currentUser.displayName) || "طالب", studentGrade: studentGrade, 
+          examId: currentExamId, examTitle: examData.title, subject: clean(currentSubjectName),
           score: studentScore, totalMarks: totalExamMarks, percentage: percentage,
           timeTaken: timeTaken, submittedAt: serverTimestamp(), studentAnswers: studentAnswersDetails
         });
@@ -468,6 +512,11 @@
 
       } catch (error) {
         console.error("Error saving result:", error);
+        if (error.code === 'permission-denied' && !window.__resultSaved) {
+          // غالبًا الامتحان اتفتح من جهاز تاني: نرجّع نقرا من السيرفر
+          Swal.fire({ icon: 'warning', title: 'النتيجة متحفظتش', text: 'هنحدّث الصفحة ونقرا إجاباتك من السيرفر. لو الرسالة اتكررت بلّغ المدرس.', background: '#12121f', color: '#fff' }).then(() => window.location.reload());
+          return;
+        }
         window.__examFinishing = false;
         Swal.fire({ icon: 'error', title: 'خطأ', text: 'النتيجة متحفظتش. اتأكد من النت واضغط تسليم تاني.', background: '#12121f', color: '#fff' });
         btnSubmit.disabled = false; btnSubmit.textContent = "إنهاء وتسليم الاختبار";

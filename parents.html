@@ -132,7 +132,7 @@
         const child = (await getDoc(doc(db, "users", studentId))).data();
         sessionStorage.setItem('parentStudentId', studentId);
         sessionStorage.setItem('parentStudentName', child.name);
-        sessionStorage.setItem('parentStudentGrade', child.gradeLevel);
+        sessionStorage.setItem('parentStudentGrade', child.gradeLevel + (child.gradeLevel === '2-sec' && child.system === 'baccalaureate' ? '-bac' : ''));
         window.location.href = "parent-dashboard.html";
       } catch (error) {
         console.error(error);

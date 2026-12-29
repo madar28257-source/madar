@@ -14,6 +14,8 @@ function getDirectLink(url) {
 }
 
 const booksContainer = document.getElementById('books-container');
+const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
+const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '#';
 
 // 1. الحماية وجلب بيانات المستخدم
 onAuthStateChanged(auth, async (user) => {
@@ -115,11 +117,11 @@ async function loadBooks(gradeLevel, me = {}) {
         <div class="book-icon">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
         </div>
-        <span class="book-subject">${book.subject}</span>
-        <h3 class="book-title">${book.title}</h3>
-        <p class="book-desc">${book.description || 'ملزمة تعليمية شاملة لمساعدتك في المذاكرة.'}</p>
+        <span class="book-subject">${esc(book.subject)}</span>
+        <h3 class="book-title">${esc(book.title)}</h3>
+        <p class="book-desc">${esc(book.description || 'ملزمة تعليمية شاملة لمساعدتك في المذاكرة.')}</p>
         
-        <a href="${getDirectLink(book.pdfUrl)}" target="_blank" class="btn-download">
+        <a href="${esc(safeUrl(getDirectLink(book.pdfUrl)))}" target="_blank" rel="noopener" class="btn-download">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           تحميل الملف
         </a>

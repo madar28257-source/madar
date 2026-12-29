@@ -26,10 +26,6 @@ onAuthStateChanged(auth, async (user) => {
             }
         });
 
-        if (cleanEmail === "mohamed7@gmail.com") {
-            isSuper = true;
-            isAdmin = true;
-        }
 
         if (isAdmin) {
             document.getElementById("admin-name").textContent = user.displayName || "الأدمن";
@@ -131,7 +127,7 @@ function startLiveMonitoring() {
                 <td style="color: var(--text-muted); font-size: 0.85rem;">${dateStr}</td>
                 <td style="display: flex; gap: 5px;">
                   <button class="btn-action" onclick="showAnswers(${recentResultsData.length - 1})">الإجابات</button>
-                  <button class="btn-action" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.3);" data-n="${esc(res.studentName)}" onclick="deleteResult('${res.id}', this.dataset.n)">مسح</button>
+                  <button class="btn-action" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border-color: rgba(239, 68, 68, 0.3);" data-n="${esc(res.studentName)}" data-id="${esc(res.id)}" onclick="deleteResult(this.dataset.id, this.dataset.n)">مسح</button>
                 </td>
             `;
             tbody.appendChild(tr);
@@ -166,7 +162,7 @@ window.showAnswers = (index) => {
             <div class="q-text">${i + 1}. ${esc(ans.questionText)}</div>
             <div class="a-text">إجابة الطالب: <span class="${isCorrect ? 'correct' : 'wrong'}">${esc(ans.studentAnswer)}</span>${!isCorrect ? `<br>الإجابة الصحيحة: <span class="correct">${esc(ans.correctAnswer)}</span>` : ''}</div>
           </div>
-          <div class="q-score" style="color: ${isCorrect ? '#22c55e' : '#ef4444'};">${ans.pointsEarned} / ${ans.maxPoints}</div>
+          <div class="q-score" style="color: ${isCorrect ? '#22c55e' : '#ef4444'};">${Number(ans.pointsEarned) || 0} / ${Number(ans.maxPoints) || 0}</div>
         </div>
       `;
     });
@@ -182,6 +178,7 @@ window.deleteResult = (id, name) => {
   }).then(async (result) => {
     if (result.isConfirmed) {
       await deleteDoc(doc(db, "results", id));
+      try { await deleteDoc(doc(db, "attempts", id)); } catch (e) { console.warn('attempt:', e); }   // عشان الطالب يقدر يعيد
       Swal.fire({ icon: 'success', title: 'تم المسح', background: '#12121f', color: '#fff', timer: 1500, showConfirmButton: false });
       // مش محتاجين نعمل ريفريش، الـ onSnapshot هيتصرف ويشيل الصف أوتوماتيك
     }
