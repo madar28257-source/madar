@@ -123,10 +123,11 @@
   <script type="module">
     import { auth, db } from "./firebase.js";
     import { syncMyLeaderboard } from "./js/ranking-core.js";
+    import { FEATURES } from "./js/features.js";
     import "./js/exam-guard.js?v=1";   // حماية الامتحان من الغش
     import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
     // 🔥 ضفنا increment عشان نزود الصناديق
-    import { doc, getDoc, getDocFromServer, setDoc, collection, query, where, getDocs, serverTimestamp, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+    import { doc, getDoc, getDocFromServer, setDoc, writeBatch, collection, query, where, getDocs, serverTimestamp, updateDoc, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 
     let examData = null;
     let currentQuestionIndex = 0;
@@ -195,6 +196,7 @@
           examData = docSnap.data();
           if (!examData.questions || examData.questions.length === 0) throw new Error("الامتحان لا يحتوي على أسئلة");
 
+          if (examData.questions.some(q => q.type === 'mcq' && q.correct !== undefined)) throw new Error("الامتحان محتاج تحديث: المدرس يفتح صفحة الامتحانات مرة");
           userAnswers = new Array(examData.questions.length).fill(null);
           evaluatedQuestions = new Array(examData.questions.length).fill(false);
           totalExamMarks = examData.questions.reduce((sum, q) => sum + (q.type === 'essay' ? 0 : q.points), 0);
@@ -210,6 +212,7 @@
           let saved = null; try { saved = JSON.parse(localStorage.getItem(saveKey)); } catch {}
           if (saved && Array.isArray(saved.answers)) userAnswers = userAnswers.map((v, i) => saved.answers[i] ?? v);
           Object.entries(attempt.answers || {}).forEach(([i, v]) => { userAnswers[i] = v; evaluatedQuestions[i] = true; });
+          await Promise.all(Object.keys(attempt.answers || {}).map(i => reveal(Number(i))));
           examData.questions.forEach((q, i) => { if (evaluatedQuestions[i] && userAnswers[i] === q.correct) currentBossHP -= damagePerQuestion[i]; });
           currentBossHP = Math.max(0, currentBossHP);
           bossHealthFill.style.width = `${currentBossHP}%`; bossHpText.textContent = `${Math.round(currentBossHP)}%`;
@@ -234,6 +237,13 @@
         .then(() => window.location.href = `subject.html?name=${encodeURIComponent(currentSubjectName)}`);
       }
     });
+
+    // الإجابة الصح بتيجي من السيرفر بعد ما إجابة السؤال تتثبت بس
+    async function reveal(i) {
+      const snap = await getDoc(doc(db, "examKeys", currentExamId, "reveal", String(i)));
+      if (!snap.exists()) throw new Error("مفتاح الامتحان ناقص");
+      examData.questions[i].correct = snap.data().correct;
+    }
 
     async function openAttempt(uid) {
       attemptRef = doc(db, "attempts", `${uid}_${currentExamId}`);
@@ -340,6 +350,7 @@
             pendingSave = true; lockedChoice[qi] = selected; btnNext.disabled = true;
             try {
                 await lockAnswers({ [qi]: selected });
+                await reveal(qi);
             } catch (error) {
                 console.warn('lock answer:', error);
                 if (error.code === 'permission-denied') { window.location.reload(); return; }
@@ -425,73 +436,74 @@
       btnSubmit.textContent = "جاري حساب النتيجة...";
 
       const timeTaken = Math.floor((Date.now() - startTime) / 1000);
-      let studentScore = 0;
-      const studentAnswersDetails = [];
 
-      examData.questions.forEach((q, index) => {
-        let isCorrect = false;
-        let pointsEarned = 0;
-        let studentAnsText = userAnswers[index];
-
-        if (q.type === 'mcq') {
-            isCorrect = userAnswers[index] === q.correct;
-            pointsEarned = isCorrect ? q.points : 0;
-            studentAnsText = userAnswers[index] !== null ? q.options[userAnswers[index]] : "لم يجب على السؤال";
-        } else {
-            pointsEarned = 0; 
-            if (!studentAnsText) studentAnsText = "لم يجب على السؤال";
-        }
-        if (isCorrect) studentScore += q.points;
-        const correctAnsText = q.type === 'mcq' ? q.options[q.correct] : "سؤال مقالي (غير محسوب في الدرجة)";
-
-        studentAnswersDetails.push({
-          questionText: q.text, studentAnswer: studentAnsText, correctAnswer: correctAnsText, pointsEarned: pointsEarned, maxPoints: q.points, type: q.type
-        });
-      });
-
-      const percentage = totalExamMarks ? Math.round((studentScore / totalExamMarks) * 100) : 0;
-      
       try {
-        // نثبّت أي إجابة اختيار لسه متأكدتش (زي آخر سؤال)
+        // نثبّت كل أسئلة الاختيار (اللي متجاوبش بتتسجل -1) وبعدين نقرا المتثبت من السيرفر
+        const locked = (await getDocFromServer(attemptRef)).data().answers || {};
         const rest = {};
-        examData.questions.forEach((q, i) => { if (q.type === 'mcq' && !evaluatedQuestions[i] && userAnswers[i] !== null) rest[i] = userAnswers[i]; });
+        examData.questions.forEach((q, i) => { if (q.type === 'mcq' && locked[i] === undefined) rest[i] = userAnswers[i] ?? -1; });
         await lockAnswers(rest);
+        const answers = (await getDocFromServer(attemptRef)).data().answers || {};
+        await Promise.all(examData.questions.map((q, i) => (q.type === 'mcq' && q.correct === undefined) ? reveal(i) : null));
 
-        const answers = {};
-        examData.questions.forEach((q, i) => { if (q.type === 'mcq' && userAnswers[i] !== null) answers[i] = userAnswers[i]; });
+        let studentScore = 0;
+        const studentAnswersDetails = examData.questions.map((q, i) => {
+          if (q.type !== 'mcq') return { questionText: q.text, studentAnswer: userAnswers[i] || "لم يجب على السؤال", correctAnswer: "سؤال مقالي (لسه متصححش)", pointsEarned: 0, maxPoints: q.points, type: q.type };
+          const isCorrect = answers[i] === q.correct;
+          if (isCorrect) studentScore += q.points;
+          return { questionText: q.text, studentAnswer: q.options[answers[i]] ?? "لم يجب على السؤال", correctAnswer: q.options[q.correct], pointsEarned: isCorrect ? q.points : 0, maxPoints: q.points, type: q.type };
+        });
+
+        // تصحيح المقالي آليًا. لو فشل، بتتسجل درجة الاختياري والمدرس يصحح المقالي
+        let finalScore = studentScore, finalTotal = totalExamMarks, essayNote = '', essayScore = 0, essayGraded = false;
+        const essays = examData.questions.map((q, i) => ({ q, i })).filter(x => x.q.type === 'essay');
+        if (essays.length) {
+          if (FEATURES.essayAI && !window.__essayGrades) {
+            Swal.fire({ title: 'جاري تصحيح المقالي...', allowOutsideClick: false, showConfirmButton: false, background: '#12121f', color: '#fff', didOpen: () => Swal.showLoading() });
+            try {
+              const { gradeEssays } = await import('./js/essay-grader.js');
+              window.__essayGrades = await gradeEssays(essays.map(({ q, i }) => ({ question: q.text, max: q.points, answer: userAnswers[i] || '' })), clean(currentSubjectName));
+            } catch (e) { console.warn('essay grading:', e); }
+          }
+          if (window.__essayGrades) {
+            essays.forEach(({ q, i }, k) => {
+              const g = window.__essayGrades[k];
+              Object.assign(studentAnswersDetails[i], { pointsEarned: g.score, graded: true, aiReason: g.reason, correctAnswer: `تصحيح آلي: ${g.reason}` });
+              essayScore += g.score; finalScore += g.score; finalTotal += q.points;
+            });
+            essayGraded = true;
+            essayNote = 'الدرجة شاملة المقالي (تصحيح آلي، والمدرس يقدر يعدّلها)';
+          } else {
+            essayNote = 'المقالي لسه متصححش، المدرس هيصححه';
+          }
+        }
+        const percentage = finalTotal ? Math.round((finalScore / finalTotal) * 100) : 0;
 
         const userDocRef = doc(db, "users", auth.currentUser.uid);
-        const userDocSnap = await getDoc(userDocRef);
-        const studentGrade = userDocSnap.exists() ? userDocSnap.data().gradeLevel : "unknown";
-
-        // رقم النتيجة ثابت: نتيجة واحدة لكل طالب في كل امتحان
-        if (!window.__resultSaved) await setDoc(doc(db, "results", `${auth.currentUser.uid}_${currentExamId}`), {
-          answers: answers,
-          violations: guardViolations,
-          studentId: auth.currentUser.uid, studentName: clean(auth.currentUser.displayName) || "طالب", studentGrade: studentGrade, 
-          examId: currentExamId, examTitle: examData.title, subject: clean(currentSubjectName),
-          score: studentScore, totalMarks: totalExamMarks, percentage: percentage,
-          timeTaken: timeTaken, submittedAt: serverTimestamp(), studentAnswers: studentAnswersDetails
-        });
-        window.__resultSaved = true; try { localStorage.removeItem(saveKey); } catch {}
-
-        const currentXP = userDocSnap.data().xp || 0;
-        const currentLevel = userDocSnap.data().level || 1;
-        const earnedXP = studentScore * 10; 
-        const newXP = currentXP + earnedXP;
+        const userData = (await getDoc(userDocRef)).data() || {};
+        const currentLevel = userData.level || 1;
+        const earnedXP = Math.round(finalScore * 10);
+        const newXP = (userData.xp || 0) + earnedXP;
         const newLevel = Math.floor(newXP / 100) + 1;
         const leveledUp = newLevel > currentLevel;
-
-        // 🔥 التعديل هنا: حفظ الـ XP وإضافة صندوق غنائم لو نجح
-        let updateData = { xp: newXP, level: newLevel };
+        const reward = { xp: newXP, level: newLevel, lastXpExam: currentExamId };
         let gotLootBox = false;
+        if (percentage >= 50) { reward.lootBoxes = increment(1); gotLootBox = true; }
 
-        if (percentage >= 50) {
-            updateData.lootBoxes = increment(1);
-            gotLootBox = true;
-        }
+        // النتيجة والـ XP في عملية واحدة: Firebase بيراجع الدرجة قبل ما يقبلها
+        const batch = writeBatch(db);
+        batch.set(doc(db, "results", `${auth.currentUser.uid}_${currentExamId}`), {
+          answers: answers, essayScore: essayScore, essayGraded: essayGraded,
+          violations: guardViolations,
+          studentId: auth.currentUser.uid, studentName: clean(auth.currentUser.displayName) || "طالب", studentGrade: userData.gradeLevel,
+          examId: currentExamId, examTitle: examData.title, subject: clean(currentSubjectName),
+          score: finalScore, totalMarks: finalTotal, percentage: percentage,
+          timeTaken: timeTaken, submittedAt: serverTimestamp(), studentAnswers: studentAnswersDetails
+        });
+        batch.update(userDocRef, reward);
+        await batch.commit();
+        try { localStorage.removeItem(saveKey); } catch {}
 
-        await updateDoc(userDocRef, updateData);
         try { await syncMyLeaderboard(auth.currentUser, { force: true }); } catch (e) { console.warn("leaderboard:", e); }   // تحديث ترتيبك بعد الامتحان
 
         let resultColor = percentage >= 50 ? '#22c55e' : '#ef4444';
@@ -501,10 +513,10 @@
         if (leveledUp) extraHTML += `<div style="margin-top: 5px; color: #a78bfa; font-weight: 900; font-size: 1.3rem; animation: pulse 1s infinite;">🎉 مبروك! لقد وصلت للمستوى ${newLevel} 🎉</div>`;
         if (gotLootBox) extraHTML += `<div style="margin-top: 10px; color: #facc15; font-weight: 900; font-size: 1.3rem; animation: pulse 1s infinite;">🎁 لقد كسبت صندوق غنائم! افتحه من لوحة التحكم.</div>`;
 
-        if (examData.questions.some(q => q.type === 'essay')) extraHTML += '<div style="margin-top:8px;color:#94a3b8">الأسئلة المقالية مش داخلة في الدرجة</div>';
+        if (essayNote) extraHTML += `<div style="margin-top:8px;color:#94a3b8">${essayNote}</div>`;
         Swal.fire({
           title: percentage >= 50 ? 'انتصار!' : 'هزيمة!',
-          html: `<div class="result-score" style="color: ${resultColor}">${studentScore} / ${totalExamMarks}</div><div class="result-text" style="color: ${resultColor}; font-weight:bold; font-size:1.2rem;">${resultMsg}</div>${extraHTML}`,
+          html: `<div class="result-score" style="color: ${resultColor}">${finalScore} / ${finalTotal}</div><div class="result-text" style="color: ${resultColor}; font-weight:bold; font-size:1.2rem;">${resultMsg}</div>${extraHTML}`,
           imageUrl: percentage >= 50 ? 'https://cdn-icons-png.flaticon.com/512/3112/3112946.png' : 'https://cdn-icons-png.flaticon.com/512/564/564619.png',
           imageWidth: 100, imageHeight: 100, imageAlt: 'Result',
           confirmButtonColor: '#7c3aed', confirmButtonText: 'العودة للمواد', background: '#12121f', color: '#fff', allowOutsideClick: false
@@ -512,7 +524,7 @@
 
       } catch (error) {
         console.error("Error saving result:", error);
-        if (error.code === 'permission-denied' && !window.__resultSaved) {
+        if (error.code === 'permission-denied') {
           // غالبًا الامتحان اتفتح من جهاز تاني: نرجّع نقرا من السيرفر
           Swal.fire({ icon: 'warning', title: 'النتيجة متحفظتش', text: 'هنحدّث الصفحة ونقرا إجاباتك من السيرفر. لو الرسالة اتكررت بلّغ المدرس.', background: '#12121f', color: '#fff' }).then(() => window.location.reload());
           return;

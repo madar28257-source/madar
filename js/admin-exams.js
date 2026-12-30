@@ -1,7 +1,7 @@
 import { mountPicker } from "./admin-subjects.js";
 import { auth, db } from "../firebase.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
-import { collection, addDoc, serverTimestamp, getDocs, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
+import { collection, serverTimestamp, getDocs, getDoc, setDoc, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
 const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 
 let allExams = [];
@@ -37,6 +37,34 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
+// ===== مفتاح التصحيح: بعيد عن الطلاب =====
+const cleanPoints = v => Math.min(100, Math.max(1, parseInt(v) || 1));
+const publicQuestions = qs => qs.map(({ correct, ...q }) => ({ ...q, points: cleanPoints(q.points) }));
+async function writeKey(examId, qs) {
+  const key = { answers: {}, mcqMax: 0, essayMax: 0 };
+  for (let b = 0; b < 7; b++) key['b' + b] = [];
+  qs.forEach((q, i) => {
+    const p = cleanPoints(q.points);
+    if (q.type !== 'mcq') { key.essayMax += p; return; }
+    key.answers[i] = q.correct; key.mcqMax += p;
+    for (let b = 0; b < 7; b++) if (p & (1 << b)) key['b' + b].push(String(i));
+  });
+  await setDoc(doc(db, "examKeys", examId), key);
+  await Promise.all(qs.map((q, i) => setDoc(doc(db, "examKeys", examId, "reveal", String(i)), { correct: q.type === 'mcq' ? q.correct : -1 })));
+}
+// الامتحانات القديمة: ننقل الإجابة الصح من مستند الامتحان للمفتاح
+async function moveOldKeys() {
+  for (const exam of allExams) {
+    if (!Array.isArray(exam.questions) || !exam.questions.some(q => q.type === 'mcq' && Number.isInteger(q.correct))) continue;
+    try {
+      await writeKey(exam.id, exam.questions);
+      const questions = publicQuestions(exam.questions);
+      await updateDoc(doc(db, "exams", exam.id), { questions });
+      exam.questions = questions;
+    } catch (error) { console.warn("key migration:", exam.id, error); }
+  }
+}
+
 // تحميل البيانات
 async function loadData() {
   try {
@@ -44,6 +72,7 @@ async function loadData() {
     const resultsSnap = await getDocs(collection(db, "results"));
     allExams = examsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
     allResults = resultsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    await moveOldKeys();
     renderExams(currentFilter);
   } catch (error) { console.error(error); }
 }
@@ -100,20 +129,10 @@ window.manageExam = (examId) => {
   examResults.sort((a, b) => { if (b.score !== a.score) return b.score - a.score; return (a.timeTaken || 0) - (b.timeTaken || 0); });
   
   let tableHTML = `<div style="text-align:center; margin-bottom:15px;"><h3 style="color:#fff;">${esc(exam.title)}</h3><p style="color:var(--text-muted); font-size:0.9rem;">${esc(exam.subject)} - ${examResults.length} طالب</p></div><table class="leaderboard-table"><thead><tr><th>الترتيب</th><th>الطالب</th><th>الدرجة</th><th>الوقت</th><th>خروج</th><th>المقالي</th></tr></thead><tbody>`;
-  // الدرجة المتخزنة لازم تطابق إجابات الطالب (الحساب بيحصل على جهازه)
-  const suspicious = (r) => {
-    if (!r.answers || !Array.isArray(exam.questions)) return false;
-    let expected = 0;
-    exam.questions.forEach((q, i) => {
-      if (q.type !== 'essay') { if (r.answers[i] === q.correct) expected += Number(q.points) || 0; }
-      else { const a = (r.studentAnswers || [])[i]; if (a && a.graded) expected += Math.min(Number(a.pointsEarned) || 0, Number(q.points) || 0); }
-    });
-    return Math.abs(expected - (Number(r.score) || 0)) > 0.01;
-  };
   examResults.forEach((res, index) => {
     let timeTakenStr = "غير محدد";
     if (res.timeTaken) { const mins = Math.floor(res.timeTaken / 60); const secs = res.timeTaken % 60; timeTakenStr = `${mins} دقيقة و ${secs} ثانية`; }
-    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}${suspicious(res) ? ' <span title="الدرجة مش مطابقة للإجابات" style="color:#ef4444">⚠️</span>' : ''}</td><td class="time">${timeTakenStr}</td><td>${Number(res.violations) || 0}</td><td>${(res.studentAnswers || []).some(a => a.type === 'essay') ? `<button class="btn-manage" data-id="${esc(res.id)}" onclick="gradeEssays(this.dataset.id)">${res.studentAnswers.some(a => a.graded) ? 'عدّل' : 'صحّح'}</button>` : '-'}</td></tr>`;
+    tableHTML += `<tr><td class="rank">#${index + 1}</td><td>${esc(res.studentName)}</td><td class="score">${Number(res.score) || 0} / ${Number(res.totalMarks) || 0}</td><td class="time">${timeTakenStr}</td><td>${Number(res.violations) || 0}</td><td>${(res.studentAnswers || []).some(a => a.type === 'essay') ? `<button class="btn-manage" data-id="${esc(res.id)}" onclick="gradeEssays(this.dataset.id)">${res.studentAnswers.some(a => a.graded) ? 'عدّل' : 'صحّح'}</button>` : '-'}</td></tr>`;
   });
   tableHTML += `</tbody></table>`;
   Swal.fire({ html: tableHTML, width: 600, background: '#12121f', showCloseButton: true, confirmButtonText: 'إغلاق', confirmButtonColor: '#7c3aed' });
@@ -121,7 +140,7 @@ window.manageExam = (examId) => {
 
 window.deleteExam = (id, title) => {
   Swal.fire({ title: 'تأكيد المسح', text: `هل أنت متأكد من مسح (${title})؟`, icon: 'warning', showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'نعم، امسح', cancelButtonText: 'إلغاء', background: '#12121f', color: '#fff' }).then(async (result) => {
-    if (result.isConfirmed) { await deleteDoc(doc(db, "exams", id)); Swal.fire({ icon: 'success', title: 'تم المسح', background: '#12121f', color: '#fff', timer: 1500, showConfirmButton: false }); loadData(); }
+    if (result.isConfirmed) { await deleteDoc(doc(db, "exams", id)); try { await deleteDoc(doc(db, "examKeys", id)); } catch (e) { console.warn(e); } Swal.fire({ icon: 'success', title: 'تم المسح', background: '#12121f', color: '#fff', timer: 1500, showConfirmButton: false }); loadData(); }
   });
 };
 
@@ -173,11 +192,11 @@ document.getElementById("save-exam-btn").addEventListener("click", async () => {
   const questionBlocks = document.querySelectorAll(".question-block");
   const questions = []; let totalMarks = 0; let isValid = true;
   questionBlocks.forEach(block => {
-    const type = block.querySelector(".q-type").value; const imageUrl = block.querySelector(".q-image").value.trim(); const qText = block.querySelector(".q-text-input").value.trim(); const points = (parseInt(block.querySelector(".q-points").value) || 1);
+    const type = block.querySelector(".q-type").value; const imageUrl = block.querySelector(".q-image").value.trim(); const qText = block.querySelector(".q-text-input").value.trim(); const points = cleanPoints(block.querySelector(".q-points").value);
     let qData = { text: qText, type: type, imageUrl: imageUrl || null, points: points };
     if (type === 'mcq') {
         const opt1 = block.querySelector(".q-opt1").value.trim(); const opt2 = block.querySelector(".q-opt2").value.trim(); const opt3 = block.querySelector(".q-opt3").value.trim(); const opt4 = block.querySelector(".q-opt4").value.trim(); const correct = parseInt(block.querySelector(".q-correct").value);
-        if (!qText || !opt1 || !opt2 || !opt3 || !opt4) { isValid = false; return; }
+        if (!qText || !opt1 || !opt2 || !opt3 || !opt4 || !Number.isInteger(correct)) { isValid = false; return; }
         qData.options = [opt1, opt2, opt3, opt4]; qData.correct = correct;
     } else { if (!qText) { isValid = false; return; } qData.options = []; qData.correct = null; }
     totalMarks += points; questions.push(qData);
@@ -186,25 +205,31 @@ document.getElementById("save-exam-btn").addEventListener("click", async () => {
 
   const btn = document.getElementById("save-exam-btn"); btn.disabled = true; btn.textContent = "جاري الحفظ...";
   try {
-    if (editingId) await updateDoc(doc(db, "exams", editingId), { title, duration, totalMarks, questions });
-    else await addDoc(collection(db, "exams"), { gradeLevel: grade, system: system, track: track, subject: subject, title: title, duration: duration, totalMarks: totalMarks, questions: questions, createdAt: serverTimestamp() });
+    const examRef = editingId ? doc(db, "exams", editingId) : doc(collection(db, "exams"));
+    const shown = publicQuestions(questions);   // من غير الإجابة الصح
+    if (editingId) await updateDoc(examRef, { title, duration, totalMarks, questions: shown });
+    else await setDoc(examRef, { gradeLevel: grade, system: system, track: track, subject: subject, title: title, duration: duration, totalMarks: totalMarks, questions: shown, createdAt: serverTimestamp() });
+    await writeKey(examRef.id, questions);
     Swal.fire({ icon: 'success', title: 'تم الحفظ!', text: 'الامتحان متاح للطلاب الآن.', background: '#12121f', color: '#fff' });
     document.getElementById("exam-subject").value = ""; document.getElementById("exam-title").value = ""; container.innerHTML = ""; questionCount = 0; editingId = null; addQuestionBlock(); loadData();
   } catch (error) { console.error(error); Swal.fire({ icon: 'error', title: 'خطأ', text: 'حدثت مشكلة أثناء الحفظ.', background: '#12121f', color: '#fff' }); } finally { btn.disabled = false; btn.textContent = editingId ? "حفظ التعديلات" : "حفظ الامتحان في قاعدة البيانات"; }
 });
 // ====== تعديل امتحان ======
-window.editExam = (id) => {
+window.editExam = async (id) => {
   const exam = allExams.find(e => e.id === id);
+  let correct = {};
+  try { const key = await getDoc(doc(db, "examKeys", id)); if (key.exists()) correct = key.data().answers || {}; }
+  catch (error) { console.warn(error); }
   editingId = id;
   document.getElementById("exam-title").value = exam.title;
   document.getElementById("exam-duration").value = exam.duration;
   container.innerHTML = ""; questionCount = 0;
-  exam.questions.forEach(q => {
+  exam.questions.forEach((q, qi) => {
     addQuestionBlock();
     const b = container.lastElementChild, set = (sel, v) => { b.querySelector(sel).value = v ?? ""; };
     set(".q-type", q.type); toggleQuestionType(b.querySelector(".q-type"));
     set(".q-image", q.imageUrl); set(".q-text-input", q.text); set(".q-points", q.points);
-    if (q.type === "mcq") { q.options.forEach((o, i) => set(`.q-opt${i + 1}`, o)); set(".q-correct", String(q.correct)); }
+    if (q.type === "mcq") { q.options.forEach((o, i) => set(`.q-opt${i + 1}`, o)); set(".q-correct", String(correct[qi] ?? q.correct ?? "")); }
   });
   document.getElementById("save-exam-btn").textContent = "حفظ التعديلات";
   document.getElementById("exam-title").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -215,7 +240,7 @@ window.editExam = (id) => {
 window.gradeEssays = async (resultId) => {
   const res = allResults.find(r => r.id === resultId);
   const essays = res.studentAnswers.map((a, i) => ({ a, i })).filter(x => x.a.type === 'essay');
-  const html = essays.map(({ a, i }) => `<div style="text-align:right;margin-bottom:14px;color:#fff"><b>${esc(a.questionText)}</b><p style="color:#94a3b8">${esc(a.studentAnswer)}</p>الدرجة من ${Number(a.maxPoints) || 0}: <input type="number" id="g${i}" min="0" max="${Number(a.maxPoints) || 0}" value="${a.graded ? Number(a.pointsEarned) || 0 : ''}" style="width:80px;padding:6px"></div>`).join('');
+  const html = essays.map(({ a, i }) => `<div style="text-align:right;margin-bottom:14px;color:#fff"><b>${esc(a.questionText)}</b><p style="color:#94a3b8">${esc(a.studentAnswer)}</p>${a.aiReason ? `<p style="color:#a78bfa;font-size:.85rem">تصحيح آلي: ${esc(a.aiReason)}</p>` : ''}الدرجة من ${Number(a.maxPoints) || 0}: <input type="number" id="g${i}" min="0" max="${Number(a.maxPoints) || 0}" value="${a.graded ? Number(a.pointsEarned) || 0 : ''}" style="width:80px;padding:6px"></div>`).join('');
   const { value } = await Swal.fire({ title: 'تصحيح المقالي', html, showCancelButton: true, confirmButtonText: 'حفظ', cancelButtonText: 'إلغاء', background: '#12121f', color: '#fff',
     preConfirm: () => {
       const marks = essays.map(({ a, i }) => [i, document.getElementById('g' + i).value, Number(a.maxPoints)]);

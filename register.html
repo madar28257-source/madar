@@ -144,6 +144,10 @@
               <span class="toggle-password" id="toggle-pass2">👁️</span>
             </div>
           </div>
+          <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0 14px;font-size:.9rem;line-height:1.6">
+            <input type="checkbox" id="consent" required style="margin-top:6px">
+            <span>قريت <a href="privacy.html" target="_blank" rel="noopener">سياسة الخصوصية</a> وموافق عليها، وولي أمري موافق على تسجيلي.</span>
+          </label>
           <button type="submit" class="btn-submit" id="register-btn"><span id="btn-text">تسجيل الحساب</span><div class="spinner" id="btn-spinner"></div></button>
         </form>
         <div class="auth-footer">عندك حساب بالفعل؟ <a href="index.html">سجل دخولك</a></div>
@@ -262,7 +266,7 @@
         createdUser = user;
 
         await updateProfile(user, { displayName: name });
-        const studentData = { name, phone, email, role: "student", gradeLevel: grade, createdAt: serverTimestamp() };
+        const studentData = { name, phone, email, role: "student", gradeLevel: grade, createdAt: serverTimestamp(), consent: true };
         if (grade === '2-sec') {
           studentData.system = system;
           if (system === 'baccalaureate') { studentData.track = track; }

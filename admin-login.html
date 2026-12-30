@@ -43,7 +43,8 @@
   </main>
 
   <script type="module">
-    import { auth } from "./firebase.js";
+    import { auth, db } from "./firebase.js";
+    import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
     import { signInWithEmailAndPassword, sendEmailVerification } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
 
     document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
@@ -57,7 +58,10 @@
       try {
         const { user } = await signInWithEmailAndPassword(auth, email, password);
         await user.reload();
-        if (!user.emailVerified) {
+        // الأدمن المتسجل برقم حسابه (uid) مش محتاج تأكيد إيميل
+        let known = false;
+        try { const rec = await getDoc(doc(db, "admins", user.email)); known = rec.exists() && rec.data().uid === user.uid; } catch (_) {}
+        if (!user.emailVerified && !known) {
           let sent = true;
           try { await sendEmailVerification(user); } catch (_) { sent = false; }
           await Swal.fire({ icon: 'warning', title: 'أكّد إيميلك', text: sent ? 'بعتنالك رسالة تأكيد (بص في Spam). دوس على اللينك، وبعدين ادخل من هنا تاني.' : 'مقدرناش نبعت رسالة التأكيد دلوقتي. استنى شوية وادخل تاني.', background: '#12121f', color: '#fff' });
