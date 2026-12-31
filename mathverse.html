@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>MADAR MATHVERSE</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#070a24;color:#eef2ff;font-family:Tahoma,Arial,sans-serif}
+#madar-bar,#madar-overlay,#madar-drawer{display:none!important}[hidden]{display:none!important}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+.box,button,a.btn{position:fixed;background:#0c1240e0;border:1px solid #6c63ff;border-radius:12px;padding:9px 14px;color:inherit;font:inherit;font-size:14px;text-decoration:none}
+button{cursor:pointer}button:focus-visible{outline:3px solid #66f0ff}[aria-pressed=true]{background:#5b4bd6}
+#top{top:10px;right:10px;max-width:60vw}#top small{display:block;color:#9fd8ff;margin-top:3px}
+#map{position:fixed;top:10px;left:10px;background:#0c1240c0;border-radius:50%}
+#book{top:128px;left:10px}a.btn{top:176px;left:10px}
+#joy{position:fixed;left:22px;bottom:calc(22px + env(safe-area-inset-bottom));width:112px;height:112px;border-radius:50%;background:#ffffff14;border:2px solid #6c63ff;touch-action:none}
+#joy i{position:absolute;left:32px;top:32px;width:44px;height:44px;border-radius:50%;background:#7c6cff}
+#run{right:18px;bottom:28px}#use{right:18px;bottom:84px;border-color:#66f0ff}
+#toast{top:40%;left:50%;transform:translateX(-50%);width:max-content;max-width:90vw}
+#panel{left:50%;transform:translateX(-50%);bottom:0;width:min(560px,100%);max-height:52vh;overflow:auto;z-index:5}
+#panel p{margin:4px 0;font-size:14px}#panel label{display:block;font-size:13px}#panel input{width:100%}#panel button{position:static;margin-top:6px}
+output{direction:ltr;display:inline-block}#msg{color:#ffd97a;min-height:1.3em}
+dialog{background:#0c1240;color:inherit;border:1px solid #6c63ff;border-radius:16px;width:min(500px,92vw)}dialog button{position:static}li{margin:8px 0}dialog a{color:#9fd8ff}button:disabled{opacity:.4}dialog input{width:100%}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="loading" class="box" style="top:45%;right:35%">جارٍ تشغيل مدينة مدار… تأكد من اتصالك إذا طال الانتظار.</div>
+<div id="top" class="box"><span id="stats"></span><small id="goal"></small><small id="sync"></small></div>
+<canvas id="map" width="110" height="110" aria-label="خريطة المدينة"></canvas>
+<button id="book">القائمة (J)</button><a class="btn" href="dashboard.html">خروج</a>
+<div id="joy" aria-label="عصا الحركة"><i></i></div>
+<button id="run" aria-pressed="false">جري</button><button id="use" hidden></button>
+<div id="toast" class="box" hidden></div>
+<section id="panel" class="box" hidden><b id="title"></b><p id="story"></p><p id="task"></p><div id="controls"></div><p id="msg" role="status"></p><button id="check">تحقق</button> <button id="close">رجوع للمدينة</button></section>
+<dialog id="journal"><div id="body"></div><form method="dialog"><button>إغلاق</button></form></dialog>
+<script type="module" src="js/math-game.js"></script>
+</body></html>

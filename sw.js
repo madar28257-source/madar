@@ -1,4 +1,4 @@
-const CACHE_NAME = 'madar-v4';
+const CACHE_NAME = 'madar-v5';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
