@@ -45,32 +45,49 @@
   <script type="module">
     import { auth, db } from "./firebase.js";
     import { doc, getDoc } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js";
-    import { signInWithEmailAndPassword, sendEmailVerification } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+    import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js";
+
+    const esc = v => String(v ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
+    const dark = { background: '#12121f', color: '#fff' };
+
+    // بيرجّع سبب إن الحساب مش هيفتح لوحة الأدمن، أو '' لو تمام
+    async function adminProblem(user) {
+      let record = null;
+      try { const snap = await getDoc(doc(db, "admins", user.email)); record = snap.exists() ? snap.data() : null; } catch (_) {}
+      // القراءة دي مسموحة في الرولز الجديدة بس
+      try { await getDoc(doc(db, "mathverseSaves", user.uid)); }
+      catch (error) { if (error.code === 'permission-denied') return 'الرولز الجديدة لسه متنشرتش: Firestore ← Rules ← الصق firestore.rules ← Publish'; }
+      if (!record) return `مفيش مستند في admins اسمه ${user.email}`;
+      if (user.emailVerified || record.uid === user.uid) return '';
+      if (record.uid === undefined) return `مستند الأدمن مفيهوش حقل اسمه uid. الحقول اللي فيه: ${Object.keys(record).map(k => JSON.stringify(k)).join(' ، ')}`;
+      return `قيمة uid في المستند غلط. المكتوب: ${JSON.stringify(record.uid)}`;
+    }
 
     document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const email = document.getElementById('admin-email').value;
+      const email = document.getElementById('admin-email').value.trim();
       const password = document.getElementById('admin-password').value;
       const btn = document.getElementById('admin-btn');
       
       btn.disabled = true; btn.textContent = "جاري التحقق...";
+      const reset = () => { btn.disabled = false; btn.textContent = "دخول لوحة التحكم"; };
 
       try {
         const { user } = await signInWithEmailAndPassword(auth, email, password);
         await user.reload();
-        // الأدمن المتسجل برقم حسابه (uid) مش محتاج تأكيد إيميل
-        let known = false;
-        try { const rec = await getDoc(doc(db, "admins", user.email)); known = rec.exists() && rec.data().uid === user.uid; } catch (_) {}
-        if (!user.emailVerified && !known) {
-          let sent = true;
-          try { await sendEmailVerification(user); } catch (_) { sent = false; }
-          await Swal.fire({ icon: 'warning', title: 'أكّد إيميلك', text: sent ? 'بعتنالك رسالة تأكيد (بص في Spam). دوس على اللينك، وبعدين ادخل من هنا تاني.' : 'مقدرناش نبعت رسالة التأكيد دلوقتي. استنى شوية وادخل تاني.', background: '#12121f', color: '#fff' });
+        const problem = await adminProblem(user);
+        if (problem) {
+          const choice = await Swal.fire({ icon: 'warning', title: 'لسه مش متعرف كأدمن', html: `<p>${esc(problem)}</p><p style="margin-top:14px">الـ uid بتاع حسابك:</p><code dir="ltr" style="user-select:all;word-break:break-all">${esc(user.uid)}</code>`, confirmButtonText: 'انسخ الـ uid', showCancelButton: true, cancelButtonText: 'إغلاق', ...dark });
+          if (choice.isConfirmed) {
+            try { await navigator.clipboard.writeText(user.uid); await Swal.fire({ icon: 'success', title: 'اتنسخ', timer: 1500, showConfirmButton: false, ...dark }); } catch (_) {}
+          }
+          reset(); return;
         }
         // لو نجح، يروح على طول لوحة التحكم
         window.location.href = "admin/admin.html";
       } catch (error) {
-        Swal.fire({ icon: 'error', title: 'خطأ', text: 'بيانات الدخول غير صحيحة', background: '#12121f', color: '#fff' });
-        btn.disabled = false; btn.textContent = "دخول لوحة التحكم";
+        Swal.fire({ icon: 'error', title: 'خطأ', text: 'بيانات الدخول غير صحيحة', ...dark });
+        reset();
       }
     });
   </script>
